@@ -183,54 +183,142 @@ class ScreenTest {
         web.pause().stop().destroy()
     }
 
-    private fun external(allow: Boolean = true) {
-        val request = shadowOf(activity).nextStartedActivityForResult
-        assertEquals(XWebActivity.POST, request.requestCode)
-        shadowOf(activity).receiveResult(request.intent, XWebActivity.OTHER_METHOD, Intent())
-        val dialog = ShadowAlertDialog.getLatestAlertDialog()
-        assertTrue(dialog.isShowing)
-        dialog.getButton(if (allow) AlertDialog.BUTTON_POSITIVE else AlertDialog.BUTTON_NEGATIVE).performClick()
+    private fun icon(label: String) {
+        assertTrue(views().first { it.contentDescription == label }.performClick())
+    }
+
+    private fun option(label: String) {
+        icon("더보기")
+        val list = ShadowAlertDialog.getLatestAlertDialog().listView
+        val index = (0 until list.count).first { list.getItemAtPosition(it).toString().startsWith(label) }
+        list.performItemClick(null, index, index.toLong())
         main.idle()
     }
 
-    @Test fun oneLookupUsesXForEveryLinkAndNeverSendsPostByDefault() {
+    @Test fun sameScreenForInputAndAccountLookup() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         activity = controller.get()
-        var sent = false
-        activity.resolve = { sent = true; sample }
+        activity.resolve = { null }
         val field = views().filterIsInstance<EditText>().single()
-        field.setText("https://x.com/alice/status/42")
         assertTrue(views().none { it is android.widget.RadioButton })
         click("X 계정")
         val account = shadowOf(activity).nextStartedActivityForResult
         assertEquals(XWebActivity.ACCOUNT, account.requestCode)
         assertFalse(account.intent.hasExtra("id"))
+        // Robolectric records startActivityForResult in two independent queues.
+        assertTrue(account.intent.filterEquals(shadowOf(activity).nextStartedActivity))
         shadowOf(activity).receiveResult(account.intent, Activity.RESULT_CANCELED, Intent())
+        field.setText("https://x.com/alice/status/42")
         draw("one-link")
         click("미디어 찾기")
-        val request = shadowOf(activity).nextStartedActivityForResult
-        assertEquals(XWebActivity::class.java.name, request.intent.component!!.className)
-        assertEquals("42", request.intent.getStringExtra("id"))
+        awaitView { views().any { it is android.webkit.WebView } }
+        val view = views().filterIsInstance<android.webkit.WebView>().single()
+        assertEquals(0f, view.alpha, 0f)
+        assertNull(shadowOf(activity).nextStartedActivity)
+        assertEquals("https://x.com/alice/status/42", shadowOf(view).lastLoadedUrl)
+        view.webViewClient.onPageFinished(view, "https://x.com/alice/status/42")
         val body = """{"page":"https://x.com/alice/status/42","author":"alice","media":[
-            {"type":"video","links":["https://video.twimg.com/ext_tw_video/42/pu/vid/720x900/test.mp4"]}]}"""
-        shadowOf(activity).receiveResult(request.intent, Activity.RESULT_OK, Intent().putExtra("media", body))
+            {"type":"video","url":"https://video.twimg.com/ext_tw_video/42/pu/vid/720x900/test.mp4"}]}"""
+        repeat(2) {
+            main.idleFor(Duration.ofMillis(800))
+            shadowOf(view).lastEvaluatedJavascriptCallback.onReceiveValue(body)
+        }
         awaitView { views().any { it is TextView && it.text.toString().contains("@alice") } }
-        assertFalse(sent)
+        assertTrue(views().none { it is android.webkit.WebView })
         assertEquals(1, views().filterIsInstance<MediaCheck>().size)
-        field.setText("https://x.com/i/status/43")
-        click("미디어 찾기")
-        external(false)
-        assertTrue(views().none { it is MediaCheck })
-        assertFalse(sent)
-        click("저장 폴더  ·  한 폴더에 저장")
+        option("저장 폴더")
         ShadowAlertDialog.getLatestAlertDialog().listView.performItemClick(null, 2, 2L)
         main.idle()
-        text("저장 폴더  ·  계정별")
-        click("테마")
+        assertEquals(Folders.AUTHOR, (activity.application as DlTwi).library.folders)
+        option("테마")
         assertEquals(3, ShadowAlertDialog.getLatestAlertDialog().listView.count)
         ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
         main.idle()
         controller.pause().stop().destroy()
+    }
+
+    @Test fun noExternalLookupWhenDisabledAndTimeoutReturnsToApp() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        activity = controller.get()
+        var calls = 0
+        activity.resolve = { calls++; sample }
+        option("공개 글 외부 조회")
+        ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        main.idle()
+        val field = views().filterIsInstance<EditText>().single()
+        field.setText(clip)
+        click("미디어 찾기")
+        main.idle()
+        assertTrue(views().any { it is android.webkit.WebView })
+        main.idleFor(Duration.ofSeconds(14))
+        assertEquals(0, calls)
+        assertTrue(views().none { it is android.webkit.WebView })
+        assertNull(shadowOf(activity).nextStartedActivity)
+        text("다시 찾기")
+        click("원문에서 직접 확인")
+        val intent = shadowOf(activity).nextStartedActivityForResult
+        assertEquals("123", intent.intent.getStringExtra("id"))
+        assertEquals(XWebActivity.POST, intent.requestCode)
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun shareGoesStraightToSelectionWithoutOpeningX() {
+        val shared = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, clip)
+        val home = Robolectric.buildActivity(MainActivity::class.java, shared)
+        activity = home.get()
+        activity.resolve = { sample }
+        home.setup()
+        awaitView { views().any { it is SaveButton } }
+        assertTrue(views().none { it is android.webkit.WebView })
+        assertNull(shadowOf(activity).nextStartedActivity)
+        click("전체 해제")
+        assertFalse(views().filterIsInstance<SaveButton>().single().isEnabled)
+        click("전체 선택")
+        assertTrue(views().filterIsInstance<MediaCheck>().all { it.isChecked })
+        home.pause().stop().destroy()
+    }
+
+    @Test fun optionalSharedMixedMediaThroughSaveService() {
+        val directory = System.getProperty("dltwi.mixed")?.let(::File) ?: return
+        directory.mkdirs()
+        val provider = Robolectric.buildContentProvider(TestDownloads::class.java).create("media").get()
+        val shared = Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_TEXT, "https://x.com/oshtru/status/1577855540407197696?s=20")
+        val home = Robolectric.buildActivity(MainActivity::class.java, shared).setup()
+        activity = home.get()
+        fun waitFor(limit: Int, condition: () -> Boolean) {
+            repeat(limit * 10) {
+                main.idleFor(Duration.ofMillis(100))
+                if (condition()) return
+                Thread.sleep(100)
+            }
+            fail(views().filterIsInstance<TextView>().joinToString { it.text.toString() })
+        }
+        try {
+            waitFor(30) { views().any { it is SaveButton } }
+            assertNull(shadowOf(activity).nextStartedActivity)
+            assertTrue(views().none { it is android.webkit.WebView })
+            waitFor(22) { views().filterIsInstance<ImageView>().count {
+                it.contentDescription?.endsWith("미리보기") == true && it.drawable != null
+            } >= 2 }
+            draw("mixed")
+            views().filterIsInstance<SaveButton>().single().performClick()
+            assertEquals(listOf(true, false), Transfers.batch!!.files.map { it.photo })
+            val service = Robolectric.buildService(SaveService::class.java).create()
+            service.get().onStartCommand(Intent(), 0, 1)
+            waitFor(85) { Transfers.batch == null }
+            assertEquals(listOf("pending", "publish", "pending", "publish"), provider.calls)
+            val files = (activity.application as DlTwi).library.recent()
+            assertEquals(listOf("video/mp4", "image/jpeg"), files.map { it.mime })
+            for (file in files) {
+                val source = File(activity.cacheDir, "transfer-" + file.uri.lastPathSegment)
+                assertEquals(file.size, source.length())
+                source.copyTo(File(directory, file.name), overwrite = true)
+            }
+            service.destroy()
+        } finally {
+            home.pause().stop().destroy()
+        }
     }
 
     @Test fun alreadySavedAsksBeforeDownloadingAgain() {
@@ -238,10 +326,9 @@ class ScreenTest {
         val home = Robolectric.buildActivity(MainActivity::class.java).setup()
         activity = home.get()
         activity.resolve = { sample.copy(id = "10", author = "example") }
-        click("링크 추가")
+        icon("링크 추가")
         views().filterIsInstance<EditText>().single().setText("https://x.com/example/status/10")
         click("미디어 찾기")
-        external()
         awaitView { views().any { it is SaveButton } }
         views().filterIsInstance<SaveButton>().single().performClick()
         val dialog = ShadowAlertDialog.getLatestAlertDialog()
@@ -289,7 +376,7 @@ class ScreenTest {
         assertEquals(tiles[1].top, tiles[4].top)
         assertTrue(tiles[1].contentDescription.startsWith("동영상"))
         assertTrue(tiles[2].contentDescription.startsWith("사진"))
-        click("링크 추가")
+        icon("링크 추가")
         text("미디어 찾기")
         click("접기")
         views().first { it.contentDescription == "파일 공유" }.performClick()
@@ -355,9 +442,11 @@ class ScreenTest {
     fun galleryWithSharedLinkOnSmallScreen() {
         seed()
         val shared = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, clip)
-        val home = Robolectric.buildActivity(MainActivity::class.java, shared).setup()
+        val home = Robolectric.buildActivity(MainActivity::class.java, shared)
         activity = home.get()
-        assertEquals("https://x.com/i/status/123", views().filterIsInstance<EditText>().single().text.toString())
+        activity.resolve = { sample }
+        home.setup()
+        assertEquals("https://x.com/Example/status/123", views().filterIsInstance<EditText>().single().text.toString())
         click("접기")
         waitForPhotos()
         draw("recent-dark")
@@ -415,7 +504,7 @@ class ScreenTest {
         activity.resolve = { pending.await(30, java.util.concurrent.TimeUnit.SECONDS); sample }
         val field = views().filterIsInstance<EditText>().single()
         draw("empty")
-        click("사용법")
+        option("사용법")
         val dialog = ShadowAlertDialog.getLatestAlertDialog()
         assertTrue(dialog.isShowing)
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
@@ -427,17 +516,14 @@ class ScreenTest {
         draw("error")
         activity.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("post", clip))
         click("붙여넣기")
-        assertEquals("https://x.com/i/status/123", field.text.toString())
+        assertEquals("https://x.com/Example/status/123", field.text.toString())
         click("지우기")
         assertEquals("", field.text.toString())
         click("붙여넣기")
-        click("미디어 찾기")
-        external()
         click("조회 취소")
         pending.countDown()
         val button = text("미디어 찾기")
         click("미디어 찾기")
-        external()
         for (i in 1..100) {
             main.idle()
             if (button.visibility == View.GONE) break
@@ -473,13 +559,13 @@ class ScreenTest {
         assertFalse(save.isDone())
         views().filterIsInstance<GalleryTile>().last().performClick()
         assertEquals(Intent.ACTION_VIEW, shadowOf(activity).nextStartedActivity.action)
-        click("다운로드 폴더")
+        option("다운로드 폴더")
         assertEquals(DownloadManager.ACTION_VIEW_DOWNLOADS, shadowOf(activity).nextStartedActivity.action)
-        click("기록 지우기")
+        option("기록 지우기")
         ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
         main.idle()
         assertEquals(1, (activity.application as DlTwi).library.recent().size)
-        click("기록 지우기")
+        option("기록 지우기")
         ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
         main.idle()
         assertTrue((activity.application as DlTwi).library.recent().isEmpty())
@@ -489,10 +575,13 @@ class ScreenTest {
     @Test @Config(qualifiers = "ko-rKR-w320dp-h640dp-night-mdpi")
     fun narrowDarkShareAndKeyboard() {
         val shared = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "본문 $clip")
-        val controller = Robolectric.buildActivity(MainActivity::class.java, shared).setup()
+        val controller = Robolectric.buildActivity(MainActivity::class.java, shared)
         activity = controller.get()
+        val pending = java.util.concurrent.CountDownLatch(1)
+        activity.resolve = { pending.await(15, java.util.concurrent.TimeUnit.SECONDS); sample }
+        controller.setup()
         val field = views().filterIsInstance<EditText>().single()
-        assertEquals("https://x.com/i/status/123", field.text.toString())
+        assertEquals("https://x.com/Example/status/123", field.text.toString())
         draw("share-dark")
         val clear = text("지우기")
         assertTrue(clear.requestFocusFromTouch())
@@ -501,6 +590,7 @@ class ScreenTest {
         clear.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
         clear.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
         main.idle()
+        pending.countDown()
         assertEquals("", field.text.toString())
         assertSame(text("미디어 찾기"), clear.focusSearch(View.FOCUS_FORWARD))
         controller.pause().stop().destroy()

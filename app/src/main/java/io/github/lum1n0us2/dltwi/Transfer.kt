@@ -7,14 +7,30 @@ import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.CancellationException
+import org.json.JSONObject
 
 class LookupFailure(message: String) : IOException(message)
 
 object Lookup {
-    fun resolve(id: String, fetch: (String) -> String = Network::metadata): Post {
+    // Only a matching anonymous X embed permits sending this id to a public resolver.
+    // Never forward pasted text, tracking parameters or any WebView session data.
+    fun publicPost(id: String, fetch: (String) -> String = Network::quick): Post? {
+        require(id.matches(Regex("[1-9][0-9]{0,19}")))
+        val proof = try {
+            JSONObject(fetch("https://publish.x.com/oembed?url=https%3A%2F%2Ftwitter.com%2Fi%2Fstatus%2F$id"))
+        } catch (_: Exception) {
+            return null
+        }
+        if (proof.optString("type") != "rich" || !XPage.matches(proof.optString("url"), id)) return null
+        if (Thread.currentThread().isInterrupted) return null
+        return resolve(id, fetch)
+    }
+
+    fun resolve(id: String, fetch: (String) -> String = Network::quick): Post {
         require(id.matches(Regex("[1-9][0-9]{0,19}")))
         var empty = false
         for (endpoint in listOf("https://api.fxtwitter.com/status/", "https://api.vxtwitter.com/Twitter/status/")) {
+            if (Thread.currentThread().isInterrupted) throw CancellationException()
             val post = try {
                 Metadata.parse(id, fetch(endpoint + id))
             } catch (_: Exception) {
@@ -33,12 +49,12 @@ object Network {
         val connection = URL(link).openConnection() as HttpURLConnection
         try {
             connection.apply {
-                connectTimeout = 8000
+                connectTimeout = minOf(timeout, 8000)
                 readTimeout = timeout
                 instanceFollowRedirects = false
                 useCaches = false
                 setRequestProperty("Accept-Encoding", "identity")
-                setRequestProperty("User-Agent", "dlTwi/1.3 (Android)")
+                setRequestProperty("User-Agent", "dlTwi/1.4 (Android)")
             }
             if (connection.responseCode != 200) throw IOException("HTTP " + connection.responseCode)
             return connection.inputStream.buffered().use { block(it, connection.contentLengthLong) }
@@ -47,11 +63,12 @@ object Network {
         }
     }
 
-    private fun bytes(url: String, max: Int): ByteArray = get(url, 14000) { source, size ->
+    private fun bytes(url: String, max: Int, timeout: Int = 14000): ByteArray = get(url, timeout) { source, size ->
         if (size > max) throw IOException("Response too large")
         val output = ByteArrayOutputStream()
         val buffer = ByteArray(8192)
         while (true) {
+            if (Thread.currentThread().isInterrupted) throw CancellationException()
             val n = source.read(buffer)
             if (n < 0) break
             if (output.size() + n > max) throw IOException("Response too large")
@@ -61,6 +78,8 @@ object Network {
     }
 
     fun metadata(url: String): String = bytes(url, 2 * 1024 * 1024).toString(Charsets.UTF_8)
+
+    fun quick(url: String): String = bytes(url, 2 * 1024 * 1024, 4500).toString(Charsets.UTF_8)
 
     fun segment(url: String, cancelled: () -> Boolean): ByteArray {
         require(Links.allowed(url, "video.twimg.com"))

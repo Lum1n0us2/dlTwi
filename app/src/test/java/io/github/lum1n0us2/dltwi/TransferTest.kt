@@ -24,6 +24,9 @@ class TransferTest {
     ]}}}"""
 
     @Test fun readsOnlyPostId() {
+        assertEquals("https://x.com/alice/status/123",
+            Links.canonical("본문 https://mobile.twitter.com/alice/status/123/photo/1?s=20"))
+        assertEquals("https://x.com/i/status/42", Links.canonical("https://x.com/i/web/status/42"))
         for (value in listOf("공유 https://x.com/name/status/123?s=2", "https://mobile.twitter.com/name/status/123/video/2",
             "x.com/i/web/status/123", "https://twitter.com/i/status/123", "(https://X.com/name/status/123)")) {
             assertEquals(value, "123", Links.id(value))
@@ -59,6 +62,25 @@ class TransferTest {
 
     @Test fun rejectsMismatchedPost() {
         assertThrows(LookupFailure::class.java) { Lookup.resolve("124") { vx } }
+    }
+
+    @Test fun onlyAnExactPublicEmbedAllowsExternalRequests() {
+        for (body in listOf("{}", "<html>Sign in</html>",
+            """{"type":"rich","url":"https://x.com/b/status/124"}""",
+            """{"type":"rich","url":"https://x.com.invalid/b/status/123"}""",
+            """{"type":"rich","url":"https://x.com/i/flow/login"}""")) {
+            val calls = mutableListOf<String>()
+            assertNull(Lookup.publicPost("123") { calls += it; body })
+            assertEquals(listOf("https://publish.x.com/oembed?url=https%3A%2F%2Ftwitter.com%2Fi%2Fstatus%2F123"), calls)
+        }
+        val urls = mutableListOf<String>()
+        val result = Lookup.publicPost("123") {
+            urls += it
+            if (urls.size == 1) """{"type":"rich","url":"https://x.com/bird/status/123"}""" else fx
+        }
+        assertEquals(listOf(false, true), result!!.items.map { it.isPhoto })
+        assertEquals(2, urls.size)
+        assertEquals("https://api.fxtwitter.com/status/123", urls.last())
     }
 
     @Test fun reportsUnavailableAndEmptyPosts() {
@@ -100,7 +122,7 @@ class TransferTest {
     @Test fun optionalPublicPostSmokeTest() {
         val destination = System.getProperty("dltwi.smoke") ?: return
         File(destination).parentFile?.mkdirs()
-        val post = Lookup.resolve("1349794411333394432")
+        val post = requireNotNull(Lookup.publicPost("1349794411333394432"))
         val video = post.items.first { !it.isPhoto }
         Network.download(video.formats.first(), false) { type, stream, size ->
             assertEquals(FileType.MP4, type)

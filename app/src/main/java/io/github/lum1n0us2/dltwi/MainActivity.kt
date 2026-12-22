@@ -19,8 +19,10 @@ import android.view.ViewOutlineProvider
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.webkit.WebView
 import android.widget.*
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 
 private class Screen {
     var post: Post? = null
@@ -31,7 +33,16 @@ private class Screen {
 }
 
 class MainActivity : ThemedActivity() {
-    internal var resolve: (String) -> Post = { Lookup.resolve(it) }
+    internal var resolve: (String) -> Post? = { Lookup.publicPost(it) }
+    private var job: Future<*>? = null
+    private var reader: XReader? = null
+    private var foreground = false
+    private lateinit var host: FrameLayout
+    private lateinit var add: ImageButton
+    private lateinit var spinner: ProgressBar
+    private val deadline = Runnable {
+        failed("응답이 늦어 조회를 멈췄어요. 로그인이 필요한 글은 X 계정을 확인하세요.")
+    }
     private val workers = Executors.newFixedThreadPool(4)
     private val library by lazy { (application as DlTwi).library }
     private val thumbnails by lazy { Thumbnails(this) }
@@ -59,6 +70,7 @@ class MainActivity : ThemedActivity() {
         super.onCreate(state)
         if (prefs.contains("viaX")) prefs.edit().remove("viaX").apply()
         screen = lastNonConfigurationInstance as? Screen ?: Screen()
+        host = FrameLayout(this)
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             isVerticalScrollBarEnabled = false
@@ -66,7 +78,7 @@ class MainActivity : ThemedActivity() {
         }
         if (Build.VERSION.SDK_INT >= 30) {
             if (Build.VERSION.SDK_INT < 35) window.setDecorFitsSystemWindows(false)
-            scroll.setOnApplyWindowInsetsListener { v, insets ->
+            host.setOnApplyWindowInsetsListener { v, insets ->
                 val bars = insets.getInsets(WindowInsets.Type.systemBars() or
                     WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
                 v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
@@ -87,7 +99,8 @@ class MainActivity : ThemedActivity() {
                 page.layoutParams = page.layoutParams.apply { this.width = width }
             }
         }
-        setContentView(scroll)
+        host.addView(scroll)
+        setContentView(host)
         buildForm()
         page.requestFocus()
         when {
@@ -125,8 +138,19 @@ class MainActivity : ThemedActivity() {
         super.onStop()
     }
 
+    override fun onResume() {
+        super.onResume()
+        foreground = true
+    }
+
+    override fun onPause() {
+        foreground = false
+        if (reader != null) failed("조회가 중단됐어요. 다시 찾기를 눌러 주세요.")
+        super.onPause()
+    }
+
     override fun onDestroy() {
-        request++
+        stopLookup()
         thumbnails.close()
         workers.shutdownNow()
         super.onDestroy()
@@ -141,6 +165,10 @@ class MainActivity : ThemedActivity() {
     }
 
     private fun receive(shared: Intent) {
+        if (Transfers.batch != null) {
+            Toast.makeText(this, "저장 중이에요. 끝난 뒤 다시 공유해 주세요.", Toast.LENGTH_SHORT).show()
+            return
+        }
         expand(true)
         val text = runCatching { shared.getCharSequenceExtra(Intent.EXTRA_TEXT)?.take(8192)?.toString() }.getOrNull()
         setLink(text)
@@ -148,14 +176,14 @@ class MainActivity : ThemedActivity() {
     }
 
     private fun setLink(text: String?) {
-        val id = Links.id(text.orEmpty())
-        if (id == null) {
+        val source = Links.canonical(text.orEmpty())
+        if (source == null) {
+            link.setText("")
             message("x.com 또는 twitter.com의 게시물 링크를 확인해 주세요.", true)
             return
         }
-        link.setText("https://x.com/i/status/$id")
-        page.requestFocus()
-        hideKeyboard()
+        link.setText(source)
+        lookup()
     }
 
     private fun buildForm() {
@@ -167,17 +195,41 @@ class MainActivity : ThemedActivity() {
         }
         bar.put(icon, width = dp(26), height = dp(26))
         bar.put(label("dlTwi", 23, bold = true), width = 0, weight = 1f, left = 5)
-        toggle = bar.put(action("링크 추가") {
-            expand(!expanded)
-            if (!expanded) {
-                hideKeyboard()
-                page.requestFocus()
-            }
+        toggle = bar.put(action("접기") {
+            if (screen.loading) resetResults()
+            expand(false)
+            hideKeyboard()
+            page.requestFocus()
         }, width = WRAP_CONTENT)
         account = bar.put(action("X 계정") {
             startActivityForResult(Intent(this, XWebActivity::class.java), XWebActivity.ACCOUNT)
         }, width = WRAP_CONTENT)
-        bar.put(action("사용법") { help() }, width = WRAP_CONTENT)
+        bar.put(ImageButton(this).apply {
+            setImageResource(R.drawable.more)
+            setColorFilter(getColor(R.color.ink))
+            background = states()
+            contentDescription = "더보기"
+            setOnClickListener { options() }
+        }, width = dp(48), height = dp(48))
+        add = ImageButton(this).apply {
+            setImageResource(R.drawable.add)
+            setColorFilter(getColor(R.color.on_accent))
+            background = android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(getColor(R.color.ink)),
+                box(28, R.color.accent), null)
+            elevation = dp(4).toFloat()
+            contentDescription = "링크 추가"
+            setOnClickListener {
+                expand(true)
+                (page.parent as ScrollView).scrollTo(0, 0)
+                if (screen.post != null) link.setText("")
+                link.requestFocus()
+            }
+        }
+        host.addView(add, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.END or Gravity.BOTTOM).apply {
+            marginEnd = dp(20)
+            bottomMargin = dp(24)
+        })
 
         form = page.put(column())
         val title = form.put(label("X 게시물 링크", 26, bold = true), top = 28)
@@ -220,7 +272,11 @@ class MainActivity : ThemedActivity() {
         find = form.put(action("미디어 찾기", true) {
             if (screen.loading) resetResults() else lookup()
         }, top = 12)
-        status = form.put(label("", 14, R.color.muted), top = 12)
+        val feedback = form.put(row())
+        spinner = feedback.put(ProgressBar(this, null, android.R.attr.progressBarStyleSmall), top = 12,
+            width = dp(20), height = dp(20))
+        spinner.visibility = View.GONE
+        status = feedback.put(label("", 14, R.color.muted), top = 12, width = 0, weight = 1f)
         status.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         status.visibility = View.GONE
         results = form.put(column())
@@ -233,9 +289,8 @@ class MainActivity : ThemedActivity() {
                 else -> startSaving()
             }
         }
-        form.put(label("상단 X 계정에서 한 번 로그인하면 다음 링크에도 같은 계정을 사용해요.", 13, R.color.muted), top = 10)
         form.setPadding(0, 0, 0, dp(20))
-        history = page.put(column(), top = 12)
+        history = page.put(column(), top = 8)
         link.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
@@ -256,13 +311,24 @@ class MainActivity : ThemedActivity() {
         status.visibility = if (copy.isBlank()) View.GONE else View.VISIBLE
     }
 
-    private fun resetResults() {
+    private fun stopLookup() {
         request++
+        page.removeCallbacks(deadline)
+        job?.cancel(true)
+        job = null
+        reader?.close()
+        reader = null
         screen.loading = false
+        spinner.visibility = View.GONE
+        status.setPadding(0, 0, 0, 0)
+        account.isEnabled = !busy
+    }
+
+    private fun resetResults() {
+        stopLookup()
         screen.post = null
         results.removeAllViews()
         find.text = "미디어 찾기"
-        account.isEnabled = !busy
         find.visibility = if (Transfers.batch == null) View.VISIBLE else View.GONE
         if (Transfers.batch == null) {
             message("")
@@ -280,54 +346,126 @@ class MainActivity : ThemedActivity() {
         }
         hideKeyboard()
         page.requestFocus()
-        resetResults()
-        pendingId = id
-        startActivityForResult(Intent(this, XWebActivity::class.java).putExtra("id", id), XWebActivity.POST)
+        startLookup()
+        if (!prefs.getBoolean("publicMedia", true)) {
+            val own = request
+            page.post { if (own == request) readSession(id) }
+            return
+        }
+        runLookup(id, allowSession = true) { resolve(id) }
     }
 
-    private fun resolveMedia(id: String, load: () -> Post) {
-        if (busy || screen.loading || Links.id(link.text.toString()) != id) return
-        val own = request
+    private fun startLookup() {
+        resetResults()
         screen.loading = true
         account.isEnabled = false
-        message("영상과 사진을 찾고 있어요.")
         find.text = "조회 취소"
-        workers.execute {
+        spinner.visibility = View.VISIBLE
+        status.setPadding(dp(10), 0, 0, 0)
+        message("사진과 동영상을 찾고 있어요.")
+        page.postDelayed(deadline, 26000)
+    }
+
+    private fun runLookup(id: String, allowSession: Boolean = false, load: () -> Post?) {
+        val own = request
+        job = workers.submit {
             val response = runCatching(load)
             runOnUiThread {
-                if (own != request || isDestroyed) return@runOnUiThread
-                screen.loading = false
-                account.isEnabled = true
-                find.text = "다시 찾기"
-                response.fold({ showPost(it, true) }, {
-                    message((it as? LookupFailure)?.message ?: "다시 시도해 주세요.", true)
-                })
+                if (own != request || isDestroyed || isFinishing) return@runOnUiThread
+                job = null
+                val post = response.getOrNull()
+                if (post != null && post.id == id && post.items.isNotEmpty()) {
+                    stopLookup()
+                    showPost(post, true)
+                } else if (allowSession) {
+                    readSession(id)
+                } else {
+                    failed((response.exceptionOrNull() as? LookupFailure)?.message
+                        ?: "저장할 수 있는 사진이나 동영상을 찾지 못했어요.")
+                }
             }
         }
     }
 
+    // Only the requested X page can be rendered, behind the native lookup status.
+    // Keep the reader alive only while this Activity is in the foreground.
+    private fun readSession(id: String) {
+        val url = Links.canonical(link.text.toString())
+        if (!foreground || url == null || !XPage.matches(url, id)) {
+            failed("조회가 중단됐어요. 다시 찾기를 눌러 주세요.")
+            return
+        }
+        val web = runCatching { WebView(this) }.getOrElse {
+            failed("Android 시스템 WebView를 업데이트한 뒤 다시 시도해 주세요.")
+            return
+        }
+        message("내 X 계정으로 게시물을 확인하고 있어요.")
+        web.isFocusable = false
+        web.isFocusableInTouchMode = false
+        web.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        web.isSaveEnabled = false
+        web.alpha = 0f
+        web.setOnTouchListener { _, _ -> true }
+        host.addView(web, 0)
+        val own = request
+        reader = XReader(web, id, url, {}, blocked = { reason ->
+            page.post { if (own == request) failed(reason) }
+        }) { media ->
+            page.post {
+                if (own == request) resolveSession(id, media)
+            }
+        }
+        reader?.resume()
+        web.loadUrl(url)
+        page.removeCallbacks(deadline)
+        page.postDelayed(deadline, 13000)
+    }
+
+    private fun resolveSession(id: String, media: String) {
+        startLookup()
+        runLookup(id) { XPage.resolve(id, media) }
+    }
+
+    private fun failed(reason: String) {
+        resetResults()
+        message(reason, true)
+        find.text = "다시 찾기"
+        results.put(action("원문에서 직접 확인") {
+            val url = Links.canonical(link.text.toString()) ?: return@action
+            pendingId = Links.id(url)
+            startActivityForResult(Intent(this, XWebActivity::class.java)
+                .putExtra("id", pendingId).putExtra("url", url), XWebActivity.POST)
+        })
+        if (prefs.getBoolean("publicMedia", true)) results.put(action("공개 링크로 다시 조회") {
+            val id = Links.id(link.text.toString()) ?: return@action
+            AlertDialog.Builder(this).setTitle("공개 게시물인가요?")
+                .setMessage("이 번호를 FxTwitter와 필요시 VxTwitter에 보내요. 비공개 글이라면 취소하세요.")
+                .setNegativeButton("취소", null)
+                .setPositiveButton("이번만 조회") { _, _ ->
+                    if (Links.id(link.text.toString()) == id) {
+                        startLookup()
+                        runLookup(id) { Lookup.resolve(id) }
+                    }
+                }.show()
+        })
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != XWebActivity.POST && requestCode != XWebActivity.ACCOUNT) return
+        if (requestCode == XWebActivity.ACCOUNT) {
+            if (resultCode == XWebActivity.CLEARED) {
+                resetResults()
+                Toast.makeText(this, "이 앱에서 X 로그인 정보를 지웠어요.", Toast.LENGTH_SHORT).show()
+            } else if (expanded && screen.post == null && Links.id(link.text.toString()) != null) {
+                page.post { if (!isDestroyed && !isFinishing) lookup() }
+            }
+            return
+        }
+        if (requestCode != XWebActivity.POST) return
         val expected = pendingId
         pendingId = null
-        if (resultCode == XWebActivity.CLEARED || requestCode == XWebActivity.ACCOUNT) {
-            resetResults()
-            if (resultCode == XWebActivity.CLEARED)
-                Toast.makeText(this, "이 앱에서 X 로그인 정보를 지웠어요.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (expected == null || expected != Links.id(link.text.toString())) return
-        if (resultCode == XWebActivity.OTHER_METHOD) {
-            AlertDialog.Builder(this).setTitle("공개 링크를 외부에서 찾아볼까요?")
-                .setMessage("게시물 번호를 FxTwitter와 필요시 VxTwitter에 보내요. 비공개 게시물은 취소하고 X 계정을 확인하세요. 로그인 정보는 보내지 않아요.")
-                .setNegativeButton("취소", null)
-                .setPositiveButton("이번만 조회") { _, _ -> resolveMedia(expected) { resolve(expected) } }.show()
-            return
-        }
-        if (resultCode != RESULT_OK) return
-        val media = data?.getStringExtra("media") ?: return
-        resolveMedia(expected) { XPage.resolve(expected, media) }
+        if (resultCode != RESULT_OK || expected == null || expected != Links.id(link.text.toString())) return
+        resolveSession(expected, data?.getStringExtra("media") ?: return)
     }
 
     private fun showPost(post: Post, fresh: Boolean) {
@@ -342,8 +480,17 @@ class MainActivity : ThemedActivity() {
         find.visibility = View.GONE
         results.removeAllViews()
         val author = if (post.author.isEmpty()) "미디어" else "@${post.author}"
-        results.put(label("$author  ·  ${post.items.size}개", 17, bold = true), top = 24)
-        results.put(label("저장한 파일은 기기의 다운로드 폴더와 갤러리에 보일 수 있어요.", 13, R.color.muted), top = 6)
+        val heading = results.put(row(), top = 12)
+        heading.put(label("$author  ·  ${post.items.size}개", 17, bold = true), width = 0, weight = 1f)
+        val checks = mutableListOf<MediaCheck>()
+        val select = if (post.items.size > 1) heading.put(action("") {
+            val all = checks.all { it.isChecked }
+            checks.forEach { it.isChecked = !all }
+        }, width = WRAP_CONTENT) else null
+        fun selectionLabel() {
+            select?.text = if (screen.selected.size == post.items.size) "전체 해제" else "전체 선택"
+        }
+        selectionLabel()
         post.items.forEach { item ->
             val line = results.put(row(), top = 10)
             val preview = line.put(ImageView(this).apply {
@@ -382,12 +529,15 @@ class MainActivity : ThemedActivity() {
                 meta.put(label(detail, 14, R.color.muted), top = 4)
             }
             val box = line.put(MediaCheck(this), width = dp(48), height = dp(48))
+            checks.add(box)
             box.contentDescription = "$title 선택"
             box.isChecked = item.number in screen.selected
             box.setOnCheckedChangeListener { _, checked ->
                 if (checked) screen.selected.add(item.number) else screen.selected.remove(item.number)
+                selectionLabel()
                 save.idle(choices().size)
             }
+            line.setOnClickListener { box.performClick() }
             results.rule(10)
         }
         if (post.items.any { !it.isPhoto && it.preview != null }) {
@@ -402,6 +552,7 @@ class MainActivity : ThemedActivity() {
             }
             line.setOnClickListener { check.performClick() }
         }
+        results.put(label("저장한 파일은 기기 갤러리에도 표시될 수 있어요.", 13, R.color.muted), top = 10)
         save.visibility = View.VISIBLE
         save.idle(choices().size)
     }
@@ -414,7 +565,10 @@ class MainActivity : ThemedActivity() {
         workers.execute {
             val image = runCatching {
                 val bytes = Network.thumbnail(url)
-                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                val opts = BitmapFactory.Options().apply {
+                    inJustDecodeBounds = true
+                    inSampleSize = 1
+                }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
                 if (opts.outWidth !in 1..16384 || opts.outHeight !in 1..16384) return@execute
                 while (maxOf(opts.outWidth, opts.outHeight) / opts.inSampleSize > 640) opts.inSampleSize *= 2
@@ -498,33 +652,26 @@ class MainActivity : ThemedActivity() {
 
     private fun help() {
         AlertDialog.Builder(this).setTitle("게시물 저장")
-            .setMessage("상단 X 계정에서 x.com에 로그인하고 닫기를 누르세요. X에서 로그인이 만료되거나 직접 로그아웃할 때까지 이어서 사용할 수 있어요.\n\n게시물을 dlTwi로 공유하거나 링크를 붙여넣고 미디어 찾기를 누르세요. 파일을 찾으면 선택 화면으로 돌아와요. 동영상이 안 잡히면 원문에서 재생해 주세요.\n\n저장할 파일과 화질을 고르세요. 저장 중 버튼을 누르면 취소돼요.\n\n열람할 수 있고 저장 권한이 있는 파일만 내려받으세요. 파일은 기기 갤러리에 표시될 수 있어요.")
+            .setMessage("X에서 공유 → dlTwi를 누르거나 링크를 붙여넣으세요. 직접 입력했다면 미디어 찾기를 누르세요.\n\n저장할 파일과 화질을 고르세요. 저장 중 버튼을 누르면 취소돼요. 저장한 파일이 기기 갤러리에 표시될 수 있어요.\n\n로그인이 필요하면 X 계정에서 한 번 로그인해 주세요. 본인이 열람하고 저장할 권한이 있는 파일만 이용하세요.\n\nX에서 공개로 확인된 게시물은 번호만 FxTwitter와 필요시 VxTwitter에 보내요. 더보기에서 자동 외부 조회를 끌 수 있어요.")
             .setPositiveButton("닫기", null).show()
     }
 
     private fun expand(show: Boolean) {
         expanded = show
         form.visibility = if (show) View.VISIBLE else View.GONE
-        toggle.text = if (show) "접기" else "링크 추가"
+        val hasFiles = library.recent(1).isNotEmpty()
+        toggle.visibility = if (show && hasFiles && !busy) View.VISIBLE else View.GONE
+        add.visibility = if (!show && hasFiles && !busy) View.VISIBLE else View.GONE
     }
 
     private fun showHistory() {
         history.removeAllViews()
         val files = library.recent()
-        toggle.visibility = if (files.isEmpty() || busy) View.GONE else View.VISIBLE
         expand(expanded || files.isEmpty() || busy)
-        val folder = action("다운로드 폴더") {
-            launch(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS), "다운로드 폴더를 열 수 없어요.")
-        }
         if (files.isEmpty()) {
-            val header = history.put(row())
-            header.put(label("최근 저장", 19, bold = true).apply { isAccessibilityHeading = true },
-                width = 0, weight = 1f)
-            header.put(folder, width = WRAP_CONTENT)
             history.rule()
             history.put(label("아직 저장한 파일이 없어요.", 16, bold = true), top = 24)
-            history.put(label("X에서 공유를 누르고 dlTwi를 선택해 보세요.", 14, R.color.muted), top = 6)
-            folderOptions()
+            history.put(label("X에서 공유 → dlTwi를 선택하면 바로 찾을 수 있어요.", 14, R.color.muted), top = 6)
             return
         }
         fun tile(file: Saved, wide: Boolean) = GalleryTile(this, thumbnails, wide).apply {
@@ -572,41 +719,46 @@ class MainActivity : ThemedActivity() {
                 }
             }
         }
-        history.rule(12)
-        val footer = history.put(row(), top = 8)
-        footer.put(folder, width = 0, weight = 1f)
-        footer.put(action("기록 지우기") {
-            AlertDialog.Builder(this).setTitle("저장 기록을 지울까요?")
-                .setMessage("다운로드한 파일은 기기에 남아요.")
-                .setNegativeButton("취소", null)
-                .setPositiveButton("지우기") { _, _ -> library.clear(); showHistory() }.show()
-        }, width = 0, weight = 1f)
-        folderOptions()
+        history.setPadding(0, 0, 0, dp(76))
     }
 
-    private fun folderOptions() {
-        val options = history.put(row(), top = 6)
-        val button = options.put(action("저장 폴더  ·  " + library.folders.title) { }, width = 0, weight = 1f)
-        button.isEnabled = !busy
-        button.setOnClickListener {
-            AlertDialog.Builder(this).setTitle("Download/dlTwi 폴더 구성")
-                .setSingleChoiceItems(Folders.entries.map { it.title }.toTypedArray(), library.folders.ordinal) { d, i ->
-                    library.folders = Folders.entries[i]
-                    button.text = "저장 폴더  ·  " + library.folders.title
-                    d.dismiss()
-                }.setNegativeButton("취소", null).show()
-        }
-        options.put(action("테마") {
-            val current = prefs.getInt("theme", 0)
-            AlertDialog.Builder(this).setTitle("화면 테마")
-                .setSingleChoiceItems(arrayOf("시스템 설정", "밝게", "어둡게"), current) { d, i ->
-                    d.dismiss()
-                    if (current != i) {
-                        prefs.edit().putInt("theme", i).apply()
-                        recreate()
-                    }
-                }.setNegativeButton("취소", null).show()
-        }, width = WRAP_CONTENT)
+    private fun options() {
+        val automatic = prefs.getBoolean("publicMedia", true)
+        val rows = arrayOf("다운로드 폴더", "저장 폴더  ·  " + library.folders.title, "테마",
+            "공개 글 외부 조회  ·  " + if (automatic) "켬" else "끔", "사용법", "기록 지우기")
+        AlertDialog.Builder(this).setItems(rows) { _, index ->
+            when (index) {
+                0 -> launch(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS), "다운로드 폴더를 열 수 없어요.")
+                1 -> AlertDialog.Builder(this).setTitle("Download/dlTwi 폴더 구성")
+                    .setSingleChoiceItems(Folders.entries.map { it.title }.toTypedArray(), library.folders.ordinal) { d, i ->
+                        library.folders = Folders.entries[i]
+                        d.dismiss()
+                    }.setNegativeButton("취소", null).show()
+                2 -> {
+                    val current = prefs.getInt("theme", 0)
+                    AlertDialog.Builder(this).setTitle("화면 테마")
+                        .setSingleChoiceItems(arrayOf("시스템 설정", "밝게", "어둡게"), current) { d, i ->
+                            d.dismiss()
+                            if (current != i) {
+                                prefs.edit().putInt("theme", i).apply()
+                                recreate()
+                            }
+                        }.setNegativeButton("취소", null).show()
+                }
+                3 -> AlertDialog.Builder(this).setTitle("공개 글 외부 조회")
+                    .setMessage("X에서 공개로 확인된 게시물의 번호를 FxTwitter와 필요시 VxTwitter에 보내요. 로그인 정보는 보내지 않아요. 끄면 앱의 X 계정으로만 확인해요.")
+                    .setNegativeButton("취소", null)
+                    .setPositiveButton(if (automatic) "끄기" else "켜기") { _, _ ->
+                        if (screen.loading) resetResults()
+                        prefs.edit().putBoolean("publicMedia", !automatic).apply()
+                    }.show()
+                4 -> help()
+                5 -> AlertDialog.Builder(this).setTitle("저장 기록을 지울까요?")
+                    .setMessage("다운로드한 파일은 기기에 남아요.")
+                    .setNegativeButton("취소", null)
+                    .setPositiveButton("지우기") { _, _ -> library.clear(); showHistory() }.show()
+            }
+        }.show()
     }
 
     private fun launch(intent: Intent, error: String) {

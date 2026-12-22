@@ -6,10 +6,16 @@ import java.net.URI
 
 object Links {
     private val status = Regex(
-        """(?i)(?:^|[\s(<\["'‘“])(?:https?://)?(?:(?:www|mobile|m)\.)?(?:x|twitter)\.com/(?:[a-z0-9_]{1,15}|i/web)/status(?:es)?/([1-9]\d{0,19})(?=$|[/?#\s.,!;:)\]>"'’”])"""
+        """(?i)(?:^|[\s(<\["'‘“])(?:https?://)?(?:(?:www|mobile|m)\.)?(?:x|twitter)\.com/([a-z0-9_]{1,15}|i/web)/status(?:es)?/([1-9]\d{0,19})(?=$|[/?#\s.,!;:)\]>"'’”])"""
     )
 
-    fun id(text: String): String? = status.find(text.take(8192))?.groupValues?.get(1)
+    fun id(text: String): String? = status.find(text.take(8192))?.groupValues?.get(2)
+
+    fun canonical(text: String): String? {
+        val match = status.find(text.take(8192)) ?: return null
+        val account = match.groupValues[1].substringBefore('/')
+        return "https://x.com/$account/status/${match.groupValues[2]}"
+    }
 
     fun allowed(url: String, host: String): Boolean {
         if (url.length !in 1..4096 || !url.startsWith("https://$host/")) return false
