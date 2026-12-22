@@ -1,0 +1,29 @@
+name: Publish signed dlTwi 1.3.0
+on:
+  push:
+    branches: [downloads]
+    paths: ['.github/workflows/attach-v1.3.0.yml']
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    if: github.repository == 'Lum1n0us2/dlTwi'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify signed release files
+        run: |
+          base='https://raw.githubusercontent.com/Lum1n0us2/dlTwi/247278f64764ec396c3cbc51ffb149cbcfedf618/v1.3.0'
+          curl --retry 3 -fsSL "$base/dlTwi-1.3.0.apk" -o dlTwi-1.3.0.apk
+          echo '43796e11806f7fb4b84f99f755e55bcc08da98902b75d3c6d6bc2bbd3a372854  dlTwi-1.3.0.apk' > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+          curl --retry 3 -fsSL "$base/RELEASE.md" -o RELEASE.md
+      - name: Publish only the matching main revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: Lum1n0us2/dlTwi
+        run: |
+          test "$(gh api repos/Lum1n0us2/dlTwi/git/ref/heads/main --jq .object.sha)" = '41f627f2df8f3b44fcbb85ea1fa1870e1a78f5db'
+          gh release create v1.3.0 dlTwi-1.3.0.apk SHA256SUMS.txt --target '41f627f2df8f3b44fcbb85ea1fa1870e1a78f5db' --title 'dlTwi 1.3.0' --notes-file RELEASE.md --latest
