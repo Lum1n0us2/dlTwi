@@ -1,0 +1,28 @@
+name: Attach signed dlTwi 1.0.0 files
+on:
+  push:
+    branches: [downloads]
+    paths: ['.github/workflows/attach-v1.0.0.yml']
+
+permissions:
+  contents: write
+
+jobs:
+  attach:
+    if: github.repository == 'Lum1n0us2/dlTwi'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify the published APK
+        run: |
+          curl --fail --silent --show-error --location --output dlTwi-1.0.0.apk \
+            https://raw.githubusercontent.com/Lum1n0us2/dlTwi/98df80db748073a70412071293c4226bf0523254/v1.0.0/dlTwi-1.0.0.apk
+          echo '7cb1b995481fdc9d70f4f6aef923dc786751fdc88b8045bc83a50449dc289282  dlTwi-1.0.0.apk' > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+      - name: Attach only to the matching release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: Lum1n0us2/dlTwi
+        run: |
+          test "$(gh api repos/Lum1n0us2/dlTwi/git/ref/tags/v1.0.0 --jq .object.sha)" = 'f2440f8bedce63475347af8fbcb5d818d7180409'
+          gh release upload v1.0.0 dlTwi-1.0.0.apk SHA256SUMS.txt
