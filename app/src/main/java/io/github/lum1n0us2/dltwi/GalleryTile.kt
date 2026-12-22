@@ -3,6 +3,8 @@ package io.github.lum1n0us2.dltwi
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.ClipboardManager
+import android.content.ClipData
 import android.graphics.Color
 import android.graphics.Canvas
 import android.graphics.Path
@@ -178,6 +180,43 @@ fun Activity.fileOptions(file: Saved, changed: () -> Unit) {
             .setPositiveButton("빼기") { _, _ ->
                 (application as DlTwi).library.forget(file)
                 changed()
+            }.show()
+    }
+    file.postId?.let { id ->
+        options["게시물 링크 복사"] = {
+            getSystemService(ClipboardManager::class.java).setPrimaryClip(
+                ClipData.newPlainText("X 게시물", "https://x.com/i/status/$id"))
+            if (android.os.Build.VERSION.SDK_INT < 33)
+                Toast.makeText(this, "링크를 복사했어요.", Toast.LENGTH_SHORT).show()
+        }
+        options["다시 받기"] = {
+            launchMedia(Intent(this, MainActivity::class.java)
+                .setAction(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, "https://x.com/i/status/$id")
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        }
+    }
+    options["기기에서 파일 삭제"] = {
+        AlertDialog.Builder(this).setTitle("기기에서 파일을 삭제할까요?")
+            .setMessage(file.name + "\n\n다운로드 기록과 실제 파일을 함께 지워요. 이 작업은 되돌릴 수 없어요.")
+            .setNegativeButton("취소", null)
+            .setPositiveButton("파일 삭제") { _, _ ->
+                val app = application as DlTwi
+                kotlin.concurrent.thread(name = "dlTwi-remove") {
+                    val deleted = runCatching {
+                        require(file.uri.scheme == "content" && file.uri.authority == "media")
+                        require(file.uri.pathSegments.let {
+                            it.size == 3 && it[1] == "downloads" && it[2].toLongOrNull() != null
+                        })
+                        check(app.contentResolver.delete(file.uri, null, null) == 1)
+                        app.library.forget(file)
+                    }.isSuccess
+                    runOnUiThread {
+                        if (isDestroyed || isFinishing) return@runOnUiThread
+                        if (deleted) changed() else Toast.makeText(this,
+                            "삭제하지 못했어요. 다운로드 폴더에서 파일을 확인해 주세요.", Toast.LENGTH_LONG).show()
+                    }
+                }
             }.show()
     }
     val size = Formatter.formatShortFileSize(this, file.size)

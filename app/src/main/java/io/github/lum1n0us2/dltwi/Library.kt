@@ -12,14 +12,31 @@ import android.provider.MediaStore.MediaColumns
 import org.json.JSONArray
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
+import java.time.LocalDate
 import java.util.concurrent.CancellationException
 
-data class Choice(val number: Int, val photo: Boolean, val format: Format)
+data class Choice(val number: Int, val photo: Boolean, val format: Format, val cover: Boolean = false)
 data class Batch(val id: String, val author: String, val files: List<Choice>)
+enum class Folders(val title: String) {
+    FLAT("한 폴더에 저장"), TYPE("사진과 동영상별"), AUTHOR("계정별"), DATE("계정과 날짜별");
+
+    fun path(name: String, type: FileType): String {
+        val user = name.removeSuffix("_cover").substringBeforeLast('_').substringBeforeLast('_')
+            .takeIf { it.matches(Regex("[A-Za-z0-9_]{1,15}")) } ?: "X"
+        return Environment.DIRECTORY_DOWNLOADS + "/dlTwi" + when (this) {
+            FLAT -> ""
+            TYPE -> if (type == FileType.MP4) "/Videos" else "/Photos"
+            AUTHOR -> "/" + user
+            DATE -> "/" + user + "/" + LocalDate.now()
+        }
+    }
+}
 data class Saved(val name: String, val uri: Uri, val mime: String, val size: Long, val time: Long) {
     val video get() = mime.startsWith("video/")
-    private val source by lazy {
-        Regex("""^([A-Za-z0-9_]{1,15})_([0-9]{1,20})_[1-4]\.[a-zA-Z0-9]+$""").matchEntire(name)
+    private val source by lazy { fileName.matchEntire(name) }
+    companion object {
+        private val fileName = Regex("""^([A-Za-z0-9_]{1,15})_([0-9]{1,20})_[1-4](?:_cover)?\.[a-zA-Z0-9]+$""")
     }
     val author get() = source?.groupValues?.get(1)?.takeUnless { it == "X" }
     val postId get() = source?.groupValues?.get(2)
@@ -31,6 +48,18 @@ class DlTwi : Application() {
 
 class Library(private val context: Context) : SQLiteOpenHelper(context, "history.db", null, 1) {
     private val legacy = context.getSharedPreferences("library", Context.MODE_PRIVATE)
+    var folders: Folders
+        get() = Folders.entries.getOrNull(legacy.getInt("folders", 0)) ?: Folders.FLAT
+        set(value) { legacy.edit().putInt("folders", value.ordinal).apply() }
+
+    fun hasFile(id: String, number: Int, cover: Boolean = false): Boolean {
+        val tail = "_${id}_${number}" + if (cover) "_cover." else "."
+        return readableDatabase.rawQuery("SELECT 1 FROM saved WHERE instr(name, ?) > 0 LIMIT 1",
+            arrayOf(tail)).use { it.moveToFirst() }
+    }
+
+    fun frequentAuthors(): List<String> = recent(256).mapNotNull { it.author }
+        .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(8).map { it.key }
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE saved (
@@ -74,21 +103,23 @@ class Library(private val context: Context) : SQLiteOpenHelper(context, "history
     fun write(
         name: String, type: FileType, input: InputStream, size: Long,
         cancelled: () -> Boolean, progress: (Long) -> Unit
-    ): Saved {
+    ): Saved = publish(name, type, cancelled) { output ->
+        copyMedia(input, output, size, cancelled, progress)
+    }
+
+    fun publish(name: String, type: FileType, cancelled: () -> Boolean, writeTo: (OutputStream) -> Long): Saved {
         val resolver = context.contentResolver
         val filename = "$name." + type.ext
         val values = ContentValues().apply {
             put(MediaColumns.DISPLAY_NAME, filename)
             put(MediaColumns.MIME_TYPE, type.mime)
-            put(MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/dlTwi")
+            put(MediaColumns.RELATIVE_PATH, folders.path(name, type))
             put(MediaColumns.IS_PENDING, 1)
         }
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             ?: throw IOException("Cannot create download")
         try {
-            val total = resolver.openOutputStream(uri)?.use {
-                copyMedia(input, it, size, cancelled, progress)
-            } ?: throw IOException("Cannot open download")
+            val total = resolver.openOutputStream(uri)?.use(writeTo) ?: throw IOException("Cannot open download")
             if (cancelled()) throw CancellationException()
             val done = ContentValues().apply { put(MediaColumns.IS_PENDING, 0) }
             if (resolver.update(uri, done, null, null) != 1) throw IOException("Cannot publish download")

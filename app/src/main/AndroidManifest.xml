@@ -26,6 +26,8 @@
             </intent-filter>
         </activity>
         <activity android:name=".GalleryActivity" android:exported="false" />
+        <activity android:name=".XWebActivity" android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
         <service android:name=".SaveService" android:exported="false"
             android:foregroundServiceType="dataSync"/>
     </application>

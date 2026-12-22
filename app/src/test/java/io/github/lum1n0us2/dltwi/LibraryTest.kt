@@ -54,6 +54,25 @@ class TestDownloads : ContentProvider() {
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class LibraryTest {
+    @Test fun groupsAndFiltersOnlyLocalHistory() {
+        val context = RuntimeEnvironment.getApplication()
+        Library(context).use { library ->
+            for (i in 0..3) {
+                val author = if (i == 1) "aa" else "abc_x"
+                library.record(Saved("${author}_${i + 10}_1.mp4",
+                    Uri.parse("content://media/external/downloads/$i"), "video/mp4", 42, i.toLong()))
+            }
+            assertEquals(listOf("abc_x", "aa"), library.frequentAuthors())
+            assertTrue(library.hasFile("11", 1))
+            assertFalse(library.hasFile("11", 2))
+            assertFalse(library.hasFile("1", 1))
+            assertEquals("Download/dlTwi/abc_x", Folders.AUTHOR.path("abc_x_10_1", FileType.MP4))
+            assertEquals("Download/dlTwi/Photos", Folders.TYPE.path("abc_x_10_1", FileType.JPG))
+            assertTrue(Folders.DATE.path("abc_x_10_1", FileType.JPG).startsWith("Download/dlTwi/abc_x/"))
+            assertEquals("Download/dlTwi/X", Folders.AUTHOR.path("../_10_1", FileType.JPG))
+        }
+    }
+
     @Test fun upgradesV1RecordsOnceAndKeepsOrder() {
         val context = RuntimeEnvironment.getApplication()
         val prefs = context.getSharedPreferences("library", Context.MODE_PRIVATE)

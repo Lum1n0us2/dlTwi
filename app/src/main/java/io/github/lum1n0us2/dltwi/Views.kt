@@ -1,6 +1,7 @@
 package io.github.lum1n0us2.dltwi
 
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
@@ -12,6 +13,17 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import kotlin.math.roundToInt
+
+open class ThemedActivity : android.app.Activity() {
+    override fun attachBaseContext(base: Context) {
+        val theme = base.getSharedPreferences("options", Context.MODE_PRIVATE).getInt("theme", 0)
+        if (theme == 0) return super.attachBaseContext(base)
+        val config = Configuration(base.resources.configuration)
+        val mode = if (theme == 2) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+        config.uiMode = (config.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or mode
+        super.attachBaseContext(base.createConfigurationContext(config))
+    }
+}
 
 fun Context.dp(n: Int) = (resources.displayMetrics.density * n).roundToInt()
 

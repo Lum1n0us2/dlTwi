@@ -18,7 +18,8 @@ object Links {
     }
 }
 
-data class Format(val url: String, val resolution: String, val bitrate: Long = 0)
+data class Format(val url: String, val resolution: String, val bitrate: Long = 0,
+                  val audio: String? = null, val hls: Boolean = false)
 data class Item(
     val number: Int,
     val isPhoto: Boolean,
@@ -49,7 +50,7 @@ object Metadata {
         return Post(id, author.takeIf(handle::matches).orEmpty(), items)
     }
 
-    private fun item(number: Int, entry: JSONObject): Item? {
+    internal fun item(number: Int, entry: JSONObject): Item? {
         val type = entry.optString("type")
         val photo = type in listOf("photo", "image")
         if (!photo && type !in listOf("video", "gif", "animated_gif")) return null

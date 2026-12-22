@@ -2,7 +2,7 @@
 package io.github.lum1n0us2.dltwi
 
 import android.animation.ValueAnimator
-import android.app.Activity
+import android.app.AlertDialog
 import android.graphics.Point
 import android.net.Uri
 import android.os.Build
@@ -18,7 +18,7 @@ import android.widget.GridView
 import android.widget.TextView
 import java.util.concurrent.Executors
 
-class GalleryActivity : Activity() {
+class GalleryActivity : ThemedActivity() {
     private val thumbnails by lazy { Thumbnails(this) }
     private val worker = Executors.newSingleThreadExecutor()
     private val adapter = Tiles()
@@ -31,10 +31,16 @@ class GalleryActivity : Activity() {
     private var filter = 0
     private var initialPosition = 0
     private var version = 0
+    private val preferences by lazy { getSharedPreferences("options", MODE_PRIVATE) }
+    private val sorts = arrayOf("최신순", "오래된순", "이름 오름차순", "이름 내림차순")
+    private var sort = 0
+    private var author: String? = null
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         filter = state?.getInt("filter") ?: 0
+        sort = preferences.getInt("sort", 0).coerceIn(0, sorts.lastIndex)
+        author = intent.getStringExtra("author")
         initialPosition = state?.getInt("position") ?: 0
         val root = column().apply { setBackgroundColor(getColor(R.color.page)) }
         if (Build.VERSION.SDK_INT >= 30) {
@@ -48,7 +54,7 @@ class GalleryActivity : Activity() {
         val page = root.put(column(), height = 0, weight = 1f)
         page.setPadding(dp(16), dp(8), dp(16), 0)
         val header = page.put(row())
-        header.put(label("다운로드 기록", 22, bold = true).apply { isAccessibilityHeading = true },
+        header.put(label(author?.let { "@$it" } ?: "다운로드 기록", 22, bold = true).apply { isAccessibilityHeading = true },
             width = 0, weight = 1f)
         header.put(action("닫기") { finish() }, width = ViewGroup.LayoutParams.WRAP_CONTENT)
         val tabs = page.put(row(), top = 8)
@@ -57,7 +63,19 @@ class GalleryActivity : Activity() {
             tabs.put(button, width = 0, weight = 1f, left = if (index == 0) 0 else 5)
             buttons.add(button)
         }
-        counter = page.put(label("기록을 불러오는 중", 14, R.color.muted), top = 12)
+        val tools = page.put(row())
+        counter = tools.put(label("기록을 불러오는 중", 14, R.color.muted), width = 0, weight = 1f)
+        val order = tools.put(action(sorts[sort] + "  ▾") {}, width = ViewGroup.LayoutParams.WRAP_CONTENT)
+        order.setOnClickListener {
+            AlertDialog.Builder(this).setTitle("정렬 기준")
+                .setSingleChoiceItems(sorts, sort) { d, i ->
+                    sort = i
+                    preferences.edit().putInt("sort", i).apply()
+                    order.text = sorts[i] + "  ▾"
+                    applyFilter(filter, true)
+                    d.dismiss()
+                }.setNegativeButton("취소", null).show()
+        }
         counter.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         empty = page.put(label("", 16, R.color.muted), top = 42).apply {
             visibility = View.GONE
@@ -77,7 +95,7 @@ class GalleryActivity : Activity() {
                 fileOptions(this@GalleryActivity.adapter.getItem(position)) { refresh() }
                 true
             }
-        }, top = 12, height = 0, weight = 1f)
+        }, height = 0, weight = 1f)
         setContentView(root)
         styleFilters()
     }
@@ -113,7 +131,10 @@ class GalleryActivity : Activity() {
     private fun refresh() {
         val generation = ++version
         worker.execute {
-            val result = runCatching { (application as DlTwi).library.recent(Int.MAX_VALUE) }
+            val result = runCatching {
+                val all = (application as DlTwi).library.recent(Int.MAX_VALUE)
+                author?.let { name -> all.filter { it.author.equals(name, true) } } ?: all
+            }
             runOnUiThread {
                 if (generation != version || isDestroyed) return@runOnUiThread
                 result.onSuccess {
@@ -144,10 +165,16 @@ class GalleryActivity : Activity() {
     }
 
     private fun applyFilter(index: Int, animate: Boolean) {
-        val next = when (index) {
+        val filtered = when (index) {
             1 -> files.filter { it.video }
             2 -> files.filterNot { it.video }
             else -> files
+        }
+        val next = when (sort) {
+            1 -> filtered.asReversed()
+            2 -> filtered.sortedBy { it.name.lowercase() }
+            3 -> filtered.sortedByDescending { it.name.lowercase() }
+            else -> filtered
         }
         val previous = mutableMapOf<Uri, Point>()
         if (animate && ValueAnimator.areAnimatorsEnabled()) {

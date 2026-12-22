@@ -103,6 +103,89 @@ class ScreenTest {
         }
     }
 
+    @Test @Config(qualifiers = "ko-rKR-w320dp-h640dp-night-mdpi")
+    fun xWebControlsDoNotReadLoginPage() {
+        val start = Intent().putExtra("id", "42")
+        val web = Robolectric.buildActivity(XWebActivity::class.java, start).setup()
+        gallery = web.get()
+        val view = views().filterIsInstance<android.webkit.WebView>().single()
+        assertEquals("https://x.com/i/status/42", shadowOf(view).lastLoadedUrl)
+        assertFalse(view.settings.allowContentAccess)
+        assertFalse(view.settings.allowFileAccess)
+        assertFalse(android.webkit.CookieManager.getInstance().acceptThirdPartyCookies(view))
+        assertTrue(web.get().window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
+        click("로그인")
+        assertEquals("https://x.com/i/flow/login", shadowOf(view).lastLoadedUrl)
+        click("이 게시물에서 찾기")
+        text("로그인한 다음 원문 열기를 눌러 주세요.")
+        click("원문 열기")
+        assertEquals("https://x.com/i/status/42", shadowOf(view).lastLoadedUrl)
+        click("로그아웃")
+        val dialog = ShadowAlertDialog.getLatestAlertDialog()
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).performClick()
+        main.idle()
+        assertFalse(web.get().isFinishing)
+        click("닫기")
+        assertTrue(web.get().isFinishing)
+        web.pause().stop().destroy()
+    }
+
+    @Test fun loginModeDoesNotSendPostToPublicLookup() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        activity = controller.get()
+        var sent = false
+        activity.resolve = { sent = true; sample }
+        val field = views().filterIsInstance<EditText>().single()
+        field.setText("https://x.com/alice/status/42")
+        text("X 로그인").performClick()
+        assertTrue((text("X 로그인") as SourceRadio).isChecked)
+        main.idleFor(Duration.ofMillis(650))
+        draw("logged-in-route")
+        click("X에서 원문 열기")
+        val request = shadowOf(activity).nextStartedActivityForResult
+        assertEquals(XWebActivity::class.java.name, request.intent.component!!.className)
+        assertEquals("42", request.intent.getStringExtra("id"))
+        val body = """{"page":"https://x.com/alice/status/42","author":"alice","media":[
+            {"type":"video","links":["https://video.twimg.com/ext_tw_video/42/pu/vid/720x900/test.mp4"]}]}"""
+        shadowOf(activity).receiveResult(request.intent, Activity.RESULT_OK, Intent().putExtra("media", body))
+        awaitView { views().any { it is TextView && it.text.toString().contains("@alice") } }
+        assertFalse(sent)
+        assertEquals(1, views().filterIsInstance<MediaCheck>().size)
+        text("공개 게시물").performClick()
+        assertTrue((text("공개 게시물") as SourceRadio).isChecked)
+        assertTrue(views().none { it is MediaCheck })
+        assertFalse(sent)
+        click("저장 폴더  ·  한 폴더에 저장")
+        ShadowAlertDialog.getLatestAlertDialog().listView.performItemClick(null, 2, 2L)
+        main.idle()
+        text("저장 폴더  ·  계정별")
+        click("테마")
+        assertEquals(3, ShadowAlertDialog.getLatestAlertDialog().listView.count)
+        ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
+        main.idle()
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun alreadySavedAsksBeforeDownloadingAgain() {
+        seed()
+        val home = Robolectric.buildActivity(MainActivity::class.java).setup()
+        activity = home.get()
+        activity.resolve = { sample.copy(id = "10", author = "example") }
+        click("링크 추가")
+        views().filterIsInstance<EditText>().single().setText("https://x.com/example/status/10")
+        click("미디어 찾기")
+        awaitView { views().any { it is SaveButton } }
+        views().filterIsInstance<SaveButton>().single().performClick()
+        val dialog = ShadowAlertDialog.getLatestAlertDialog()
+        assertTrue(dialog.isShowing)
+        assertNull(Transfers.batch)
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).performClick()
+        main.idle()
+        assertEquals(listOf(2), Transfers.batch!!.files.map { it.number })
+        Transfers.finish(Outcome("취소", false))
+        home.pause().stop().destroy()
+    }
+
     @Test fun readsLocalFallbacksWhenNoThumbnailExists() {
         val app = org.robolectric.RuntimeEnvironment.getApplication()
         val thumbs = Thumbnails(app)
@@ -147,6 +230,17 @@ class ScreenTest {
         ShadowAlertDialog.getLatestAlertDialog().listView.performItemClick(null, 2, 2)
         main.idle()
         assertEquals("https://x.com/i/status/10", shadowOf(activity).nextStartedActivity.dataString)
+        tiles.first().performLongClick()
+        ShadowAlertDialog.getLatestAlertDialog().listView.performItemClick(null, 4, 4)
+        main.idle()
+        val clipboard = activity.getSystemService(ClipboardManager::class.java)
+        assertEquals("https://x.com/i/status/10", clipboard.primaryClip!!.getItemAt(0).text.toString())
+        tiles.first().performLongClick()
+        ShadowAlertDialog.getLatestAlertDialog().listView.performItemClick(null, 6, 6)
+        main.idle()
+        ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
+        main.idle()
+        assertEquals(32, (activity.application as DlTwi).library.recent(Int.MAX_VALUE).size)
         tiles.last().performClick()
         assertEquals("7", shadowOf(activity).nextStartedActivity.data!!.lastPathSegment)
         click("최근 다운로드")
@@ -158,6 +252,13 @@ class ScreenTest {
         awaitView { grid.count == 32 && grid.childCount > 0 }
         waitForPhotos()
         draw("all-files")
+        click("최신순  ▾")
+        ShadowAlertDialog.getLatestAlertDialog().listView.performItemClick(null, 1, 1)
+        main.idleFor(Duration.ofMillis(1300))
+        assertEquals("31", (grid.getItemAtPosition(0) as Saved).uri.lastPathSegment)
+        click("오래된순  ▾")
+        ShadowAlertDialog.getLatestAlertDialog().listView.performItemClick(null, 0, 0)
+        main.idleFor(Duration.ofMillis(1300))
         click("동영상")
         main.idleFor(Duration.ofMillis(1300))
         assertEquals(11, grid.count)

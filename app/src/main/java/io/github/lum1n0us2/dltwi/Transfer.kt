@@ -38,7 +38,7 @@ object Network {
                 instanceFollowRedirects = false
                 useCaches = false
                 setRequestProperty("Accept-Encoding", "identity")
-                setRequestProperty("User-Agent", "dlTwi/1.0 (Android)")
+                setRequestProperty("User-Agent", "dlTwi/1.2 (Android)")
             }
             if (connection.responseCode != 200) throw IOException("HTTP " + connection.responseCode)
             return connection.inputStream.buffered().use { block(it, connection.contentLengthLong) }
@@ -62,6 +62,19 @@ object Network {
 
     fun metadata(url: String): String = bytes(url, 2 * 1024 * 1024).toString(Charsets.UTF_8)
 
+    fun segment(url: String, cancelled: () -> Boolean): ByteArray {
+        require(Links.allowed(url, "video.twimg.com"))
+        return get(url, 25000) { stream, size ->
+            val limit = 16 * 1024 * 1024
+            if (size > limit) throw IOException("Segment too large")
+            val output = ByteArrayOutputStream()
+            copyMedia(stream, output, size, cancelled) {
+                if (it > limit) throw IOException("Segment too large")
+            }
+            output.toByteArray()
+        }
+    }
+
     fun thumbnail(url: String): ByteArray {
         require(Links.allowed(url, "pbs.twimg.com"))
         return bytes(url, 4 * 1024 * 1024)
@@ -72,7 +85,7 @@ object Network {
         photo: Boolean,
         save: (FileType, InputStream, Long) -> T
     ): T {
-        require(Links.allowed(format.url, if (photo) "pbs.twimg.com" else "video.twimg.com"))
+        require(!format.hls && Links.allowed(format.url, if (photo) "pbs.twimg.com" else "video.twimg.com"))
         return get(format.url, 25000) { stream, size ->
             save(FileType.inspect(stream, photo), stream, size)
         }
