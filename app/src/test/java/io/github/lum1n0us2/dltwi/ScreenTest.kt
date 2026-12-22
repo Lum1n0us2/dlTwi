@@ -116,32 +116,98 @@ class ScreenTest {
         assertTrue(web.get().window.attributes.flags and android.view.WindowManager.LayoutParams.FLAG_SECURE != 0)
         click("로그인")
         assertEquals("https://x.com/i/flow/login", shadowOf(view).lastLoadedUrl)
-        click("이 게시물에서 찾기")
+        click("다시 찾기")
         text("로그인한 다음 원문 열기를 눌러 주세요.")
-        click("원문 열기")
+        assertNull(shadowOf(view).lastEvaluatedJavascript)
+        view.webViewClient.doUpdateVisitedHistory(view, "https://x.com/home", false)
         assertEquals("https://x.com/i/status/42", shadowOf(view).lastLoadedUrl)
+        click("닫기")
+        web.pause().stop().destroy()
+    }
+
+    @Test fun accountAndPostShareWebViewStorageUntilLogout() {
+        val auth = Robolectric.buildActivity(XWebActivity::class.java).setup()
+        gallery = auth.get()
+        val login = views().filterIsInstance<android.webkit.WebView>().single()
+        val cookies = android.webkit.CookieManager.getInstance()
+        assertEquals("https://x.com/home", shadowOf(login).lastLoadedUrl)
+        assertTrue(cookies.acceptCookie())
+        cookies.setCookie("https://x.com", "sample_locale=ko; Path=/; Max-Age=1200; Secure")
+        assertTrue(cookies.hasCookies())
+        main.idleFor(Duration.ofSeconds(2))
+        assertNull(shadowOf(login).lastEvaluatedJavascript)
+        click("닫기")
+        auth.pause().stop().destroy()
+        val post = Robolectric.buildActivity(XWebActivity::class.java, Intent().putExtra("id", "42")).setup()
+        gallery = post.get()
+        assertTrue(android.webkit.CookieManager.getInstance().hasCookies())
+        val target = views().filterIsInstance<android.webkit.WebView>().single()
+        assertEquals("https://x.com/i/status/42", shadowOf(target).lastLoadedUrl)
+        post.pause().stop().destroy()
+        val web = Robolectric.buildActivity(XWebActivity::class.java).setup()
+        gallery = web.get()
         click("로그아웃")
         val dialog = ShadowAlertDialog.getLatestAlertDialog()
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).performClick()
         main.idle()
         assertFalse(web.get().isFinishing)
-        click("닫기")
+        assertTrue(cookies.hasCookies())
+        click("로그아웃")
+        ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        main.idle()
+        assertFalse(cookies.hasCookies())
         assertTrue(web.get().isFinishing)
+        assertEquals(XWebActivity.CLEARED, shadowOf(web.get()).resultCode)
         web.pause().stop().destroy()
     }
 
-    @Test fun loginModeDoesNotSendPostToPublicLookup() {
+    @Test fun automaticScanRequiresStableVisibleMedia() {
+        val start = Intent().putExtra("id", "42")
+        val web = Robolectric.buildActivity(XWebActivity::class.java, start).setup()
+        gallery = web.get()
+        val view = views().filterIsInstance<android.webkit.WebView>().single()
+        view.webViewClient.onPageFinished(view, "https://x.com/i/status/42")
+        val body = """{"page":"https://x.com/alice/status/42","author":"alice","media":[
+            {"type":"photo","url":"https://pbs.twimg.com/media/test?format=jpg&name=small"}]}"""
+        main.idleFor(Duration.ofMillis(800))
+        val first = shadowOf(view).lastEvaluatedJavascriptCallback
+        first.onReceiveValue(body)
+        assertFalse(web.get().isFinishing)
+        main.idleFor(Duration.ofMillis(800))
+        val next = shadowOf(view).lastEvaluatedJavascriptCallback
+        assertNotSame(first, next)
+        next.onReceiveValue(body)
+        assertTrue(web.get().isFinishing)
+        assertEquals(Activity.RESULT_OK, shadowOf(web.get()).resultCode)
+        assertTrue(shadowOf(web.get()).resultIntent.getStringExtra("media")!!.contains("alice"))
+        web.pause().stop().destroy()
+    }
+
+    private fun external(allow: Boolean = true) {
+        val request = shadowOf(activity).nextStartedActivityForResult
+        assertEquals(XWebActivity.POST, request.requestCode)
+        shadowOf(activity).receiveResult(request.intent, XWebActivity.OTHER_METHOD, Intent())
+        val dialog = ShadowAlertDialog.getLatestAlertDialog()
+        assertTrue(dialog.isShowing)
+        dialog.getButton(if (allow) AlertDialog.BUTTON_POSITIVE else AlertDialog.BUTTON_NEGATIVE).performClick()
+        main.idle()
+    }
+
+    @Test fun oneLookupUsesXForEveryLinkAndNeverSendsPostByDefault() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         activity = controller.get()
         var sent = false
         activity.resolve = { sent = true; sample }
         val field = views().filterIsInstance<EditText>().single()
         field.setText("https://x.com/alice/status/42")
-        text("X 로그인").performClick()
-        assertTrue((text("X 로그인") as SourceRadio).isChecked)
-        main.idleFor(Duration.ofMillis(650))
-        draw("logged-in-route")
-        click("X에서 원문 열기")
+        assertTrue(views().none { it is android.widget.RadioButton })
+        click("X 계정")
+        val account = shadowOf(activity).nextStartedActivityForResult
+        assertEquals(XWebActivity.ACCOUNT, account.requestCode)
+        assertFalse(account.intent.hasExtra("id"))
+        shadowOf(activity).receiveResult(account.intent, Activity.RESULT_CANCELED, Intent())
+        draw("one-link")
+        click("미디어 찾기")
         val request = shadowOf(activity).nextStartedActivityForResult
         assertEquals(XWebActivity::class.java.name, request.intent.component!!.className)
         assertEquals("42", request.intent.getStringExtra("id"))
@@ -151,8 +217,9 @@ class ScreenTest {
         awaitView { views().any { it is TextView && it.text.toString().contains("@alice") } }
         assertFalse(sent)
         assertEquals(1, views().filterIsInstance<MediaCheck>().size)
-        text("공개 게시물").performClick()
-        assertTrue((text("공개 게시물") as SourceRadio).isChecked)
+        field.setText("https://x.com/i/status/43")
+        click("미디어 찾기")
+        external(false)
         assertTrue(views().none { it is MediaCheck })
         assertFalse(sent)
         click("저장 폴더  ·  한 폴더에 저장")
@@ -174,6 +241,7 @@ class ScreenTest {
         click("링크 추가")
         views().filterIsInstance<EditText>().single().setText("https://x.com/example/status/10")
         click("미디어 찾기")
+        external()
         awaitView { views().any { it is SaveButton } }
         views().filterIsInstance<SaveButton>().single().performClick()
         val dialog = ShadowAlertDialog.getLatestAlertDialog()
@@ -343,7 +411,8 @@ class ScreenTest {
     @Test fun formAndDownload() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         activity = controller.get()
-        activity.resolve = { sample }
+        val pending = java.util.concurrent.CountDownLatch(1)
+        activity.resolve = { pending.await(30, java.util.concurrent.TimeUnit.SECONDS); sample }
         val field = views().filterIsInstance<EditText>().single()
         draw("empty")
         click("사용법")
@@ -353,7 +422,7 @@ class ScreenTest {
         main.idle()
         assertFalse(dialog.isShowing)
         click("미디어 찾기")
-        text("X의 공개 게시물 링크를 입력해 주세요.")
+        text("X 게시물 링크를 입력해 주세요.")
         assertTrue(field.isFocused)
         draw("error")
         activity.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("post", clip))
@@ -363,9 +432,12 @@ class ScreenTest {
         assertEquals("", field.text.toString())
         click("붙여넣기")
         click("미디어 찾기")
+        external()
         click("조회 취소")
+        pending.countDown()
+        val button = text("미디어 찾기")
         click("미디어 찾기")
-        val button = text("조회 취소")
+        external()
         for (i in 1..100) {
             main.idle()
             if (button.visibility == View.GONE) break

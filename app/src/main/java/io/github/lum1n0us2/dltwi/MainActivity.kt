@@ -44,13 +44,9 @@ class MainActivity : ThemedActivity() {
     private lateinit var paste: Button
     private lateinit var find: Button
     private lateinit var status: TextView
-    private lateinit var sources: RadioGroup
-    private lateinit var webMode: SourceRadio
-    private lateinit var notice: TextView
+    private lateinit var account: Button
     private val prefs by lazy { getSharedPreferences("options", MODE_PRIVATE) }
     private var pendingId: String? = null
-    private val viaX get() = webMode.isChecked
-    private val findLabel get() = if (viaX) "X에서 원문 열기" else "미디어 찾기"
     private lateinit var results: LinearLayout
     private lateinit var save: SaveButton
     private lateinit var history: LinearLayout
@@ -61,6 +57,7 @@ class MainActivity : ThemedActivity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        if (prefs.contains("viaX")) prefs.edit().remove("viaX").apply()
         screen = lastNonConfigurationInstance as? Screen ?: Screen()
         val scroll = ScrollView(this).apply {
             isFillViewport = true
@@ -100,7 +97,7 @@ class MainActivity : ThemedActivity() {
                 val post = screen.post
                 link.setText(state.getString("text").orEmpty())
                 if (post != null) showPost(post, false)
-                else if (state.getBoolean("looking") && !viaX) lookup()
+                else if (state.getBoolean("looking")) message("조회가 중단됐어요. 미디어 찾기를 다시 눌러 주세요.")
             }
             intent.action == Intent.ACTION_SEND -> receive(intent)
         }
@@ -177,18 +174,14 @@ class MainActivity : ThemedActivity() {
                 page.requestFocus()
             }
         }, width = WRAP_CONTENT)
+        account = bar.put(action("X 계정") {
+            startActivityForResult(Intent(this, XWebActivity::class.java), XWebActivity.ACCOUNT)
+        }, width = WRAP_CONTENT)
         bar.put(action("사용법") { help() }, width = WRAP_CONTENT)
 
         form = page.put(column())
         val title = form.put(label("X 게시물 링크", 26, bold = true), top = 28)
         title.isAccessibilityHeading = true
-        sources = form.put(RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }, top = 8)
-        val publicMode = SourceRadio(this, "공개 게시물")
-        webMode = SourceRadio(this, "X 로그인")
-        sources.put(publicMode, width = 0, weight = 1f)
-        sources.put(webMode, width = 0, weight = 1f, left = 12)
-        sources.check(if (prefs.getBoolean("viaX", false)) webMode.id else publicMode.id)
-        notice = form.put(label("", 13, R.color.muted))
         val field = form.put(row(), top = 12)
         field.background = box(14, R.color.surface, R.color.edge)
         field.setPadding(dp(14), dp(5), dp(5), dp(5))
@@ -224,7 +217,7 @@ class MainActivity : ThemedActivity() {
                 setLink(first?.text?.take(8192)?.toString() ?: first?.uri?.toString())
             }
         }, width = WRAP_CONTENT)
-        find = form.put(action(findLabel, true) {
+        find = form.put(action("미디어 찾기", true) {
             if (screen.loading) resetResults() else lookup()
         }, top = 12)
         status = form.put(label("", 14, R.color.muted), top = 12)
@@ -240,12 +233,7 @@ class MainActivity : ThemedActivity() {
                 else -> startSaving()
             }
         }
-        describeSource()
-        sources.setOnCheckedChangeListener { _, _ ->
-            prefs.edit().putBoolean("viaX", viaX).apply()
-            describeSource()
-            resetResults()
-        }
+        form.put(label("상단 X 계정에서 한 번 로그인하면 다음 링크에도 같은 계정을 사용해요.", 13, R.color.muted), top = 10)
         form.setPadding(0, 0, 0, dp(20))
         history = page.put(column(), top = 12)
         link.addTextChangedListener(object : TextWatcher {
@@ -256,11 +244,6 @@ class MainActivity : ThemedActivity() {
                 resetResults()
             }
         })
-    }
-
-    private fun describeSource() {
-        notice.text = if (viaX) "X에서 직접 열어요. 비공개 계정은 팔로우 승인이 필요해요."
-            else "게시물 번호를 FxTwitter와 필요시 VxTwitter에 보내요. 비공개 글은 X 로그인을 선택하세요."
     }
 
     private fun hideKeyboard() {
@@ -278,7 +261,8 @@ class MainActivity : ThemedActivity() {
         screen.loading = false
         screen.post = null
         results.removeAllViews()
-        find.text = findLabel
+        find.text = "미디어 찾기"
+        account.isEnabled = !busy
         find.visibility = if (Transfers.batch == null) View.VISIBLE else View.GONE
         if (Transfers.batch == null) {
             message("")
@@ -286,35 +270,35 @@ class MainActivity : ThemedActivity() {
         }
     }
 
-    private fun lookup(webMedia: String? = null) {
-        if (screen.loading || Transfers.batch != null) return
+    private fun lookup() {
+        if (screen.loading || Transfers.batch != null || pendingId != null) return
         val id = Links.id(link.text.toString())
         if (id == null) {
-            message(if (viaX) "X 게시물 링크를 입력해 주세요." else "X의 공개 게시물 링크를 입력해 주세요.", true)
+            message("X 게시물 링크를 입력해 주세요.", true)
             link.requestFocus()
             return
         }
         hideKeyboard()
         page.requestFocus()
         resetResults()
-        val fromX = viaX
-        if (fromX && webMedia == null) {
-            pendingId = id
-            startActivityForResult(Intent(this, XWebActivity::class.java).putExtra("id", id), 12)
-            return
-        }
+        pendingId = id
+        startActivityForResult(Intent(this, XWebActivity::class.java).putExtra("id", id), XWebActivity.POST)
+    }
+
+    private fun resolveMedia(id: String, load: () -> Post) {
+        if (busy || screen.loading || Links.id(link.text.toString()) != id) return
         val own = request
         screen.loading = true
+        account.isEnabled = false
         message("영상과 사진을 찾고 있어요.")
         find.text = "조회 취소"
         workers.execute {
-            val response = runCatching {
-                if (fromX) XPage.resolve(id, requireNotNull(webMedia)) else resolve(id)
-            }
+            val response = runCatching(load)
             runOnUiThread {
                 if (own != request || isDestroyed) return@runOnUiThread
                 screen.loading = false
-                find.text = if (fromX) findLabel else "다시 찾기"
+                account.isEnabled = true
+                find.text = "다시 찾기"
                 response.fold({ showPost(it, true) }, {
                     message((it as? LookupFailure)?.message ?: "다시 시도해 주세요.", true)
                 })
@@ -324,12 +308,26 @@ class MainActivity : ThemedActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != 12) return
+        if (requestCode != XWebActivity.POST && requestCode != XWebActivity.ACCOUNT) return
         val expected = pendingId
         pendingId = null
-        if (resultCode != RESULT_OK || !viaX || expected == null || expected != Links.id(link.text.toString())) return
+        if (resultCode == XWebActivity.CLEARED || requestCode == XWebActivity.ACCOUNT) {
+            resetResults()
+            if (resultCode == XWebActivity.CLEARED)
+                Toast.makeText(this, "이 앱에서 X 로그인 정보를 지웠어요.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (expected == null || expected != Links.id(link.text.toString())) return
+        if (resultCode == XWebActivity.OTHER_METHOD) {
+            AlertDialog.Builder(this).setTitle("공개 링크를 외부에서 찾아볼까요?")
+                .setMessage("게시물 번호를 FxTwitter와 필요시 VxTwitter에 보내요. 비공개 게시물은 취소하고 X 계정을 확인하세요. 로그인 정보는 보내지 않아요.")
+                .setNegativeButton("취소", null)
+                .setPositiveButton("이번만 조회") { _, _ -> resolveMedia(expected) { resolve(expected) } }.show()
+            return
+        }
+        if (resultCode != RESULT_OK) return
         val media = data?.getStringExtra("media") ?: return
-        lookup(media)
+        resolveMedia(expected) { XPage.resolve(expected, media) }
     }
 
     private fun showPost(post: Post, fresh: Boolean) {
@@ -345,7 +343,7 @@ class MainActivity : ThemedActivity() {
         results.removeAllViews()
         val author = if (post.author.isEmpty()) "미디어" else "@${post.author}"
         results.put(label("$author  ·  ${post.items.size}개", 17, bold = true), top = 24)
-        if (viaX) results.put(label("저장한 파일은 기기의 다운로드 폴더와 갤러리에 보일 수 있어요.", 13, R.color.muted), top = 6)
+        results.put(label("저장한 파일은 기기의 다운로드 폴더와 갤러리에 보일 수 있어요.", 13, R.color.muted), top = 6)
         post.items.forEach { item ->
             val line = results.put(row(), top = 10)
             val preview = line.put(ImageView(this).apply {
@@ -464,7 +462,7 @@ class MainActivity : ThemedActivity() {
                 expand(true)
                 toggle.visibility = View.GONE
                 busy = true
-                for (i in 0 until sources.childCount) sources.getChildAt(i).isEnabled = false
+                account.isEnabled = false
                 results.visibility = View.GONE
                 find.visibility = View.GONE
                 link.isEnabled = false
@@ -478,7 +476,7 @@ class MainActivity : ThemedActivity() {
         val outcome = Transfers.outcome
         if (!busy && outcome == null) return
         busy = false
-        for (i in 0 until sources.childCount) sources.getChildAt(i).isEnabled = true
+        account.isEnabled = true
         results.visibility = View.VISIBLE
         link.isEnabled = true
         paste.isEnabled = true
@@ -500,7 +498,7 @@ class MainActivity : ThemedActivity() {
 
     private fun help() {
         AlertDialog.Builder(this).setTitle("게시물 저장")
-            .setMessage("X에서 공유 메뉴를 열고 dlTwi를 선택하거나 링크를 붙여넣으세요.\n\n공개 게시물은 미디어 찾기를 누르세요. 비공개 게시물은 X 로그인을 선택한 뒤 원문을 여세요. X에서 로그인한 뒤 영상을 재생하고 이 게시물에서 찾기를 누르세요.\n\n저장할 파일을 고르세요. 해상도를 누르면 화질을 바꿀 수 있어요. 저장 중 버튼을 누르면 취소돼요.\n\n저장 권한이 있는 파일만 내려받으세요. 저장한 파일은 기기의 다운로드 폴더와 갤러리에 표시될 수 있어요.")
+            .setMessage("상단 X 계정에서 x.com에 로그인하고 닫기를 누르세요. X에서 로그인이 만료되거나 직접 로그아웃할 때까지 이어서 사용할 수 있어요.\n\n게시물을 dlTwi로 공유하거나 링크를 붙여넣고 미디어 찾기를 누르세요. 파일을 찾으면 선택 화면으로 돌아와요. 동영상이 안 잡히면 원문에서 재생해 주세요.\n\n저장할 파일과 화질을 고르세요. 저장 중 버튼을 누르면 취소돼요.\n\n열람할 수 있고 저장 권한이 있는 파일만 내려받으세요. 파일은 기기 갤러리에 표시될 수 있어요.")
             .setPositiveButton("닫기", null).show()
     }
 

@@ -1,4 +1,4 @@
-// Run only after the user presses the button on the selected X status.
+// Only inspect the requested status while its X page is visible.
 (function (id) {
   'use strict'
   const path = /^\/([a-z0-9_]{1,15}|i\/web)\/status\/([1-9][0-9]{0,19})(?:\/(?:video|photo)\/[1-4])?\/?$/i
