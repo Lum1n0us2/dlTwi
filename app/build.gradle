@@ -1,0 +1,43 @@
+plugins {
+    id 'com.android.application' version '8.9.2'
+    id 'org.jetbrains.kotlin.android' version '2.1.20'
+}
+
+android {
+    namespace 'io.github.lum1n0us2.dltwi'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'io.github.lum1n0us2.dltwi'
+        minSdk 29
+        targetSdk 35
+        versionCode 1
+        versionName '1.0.0'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = '17' }
+    testOptions {
+        unitTests.includeAndroidResources = true
+        unitTests.all {
+            systemProperties System.properties.findAll { key, value ->
+                key.startsWith('robolectric.') || key.startsWith('https.proxy') ||
+                    key == 'javax.net.ssl.trustStore' || key.startsWith('dltwi.')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+        }
+    }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20250107'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+}

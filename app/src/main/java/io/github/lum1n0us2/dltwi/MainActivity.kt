@@ -1,0 +1,459 @@
+package io.github.lum1n0us2.dltwi
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.app.DownloadManager
+import android.content.ClipboardManager
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.graphics.Outline
+import android.os.Build
+import android.os.Bundle
+import android.text.Editable
+import android.text.InputFilter
+import android.text.InputType
+import android.text.TextWatcher
+import android.text.format.DateFormat
+import android.text.format.Formatter
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.ViewOutlineProvider
+import android.view.WindowInsets
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.*
+import java.util.concurrent.Executors
+
+private class Screen {
+    var post: Post? = null
+    val selected = mutableSetOf<Int>()
+    val formats = mutableMapOf<Int, Int>()
+    var loading = false
+}
+
+class MainActivity : Activity() {
+    internal var resolve: (String) -> Post = { Lookup.resolve(it) }
+    private val workers = Executors.newFixedThreadPool(4)
+    private val library by lazy { Library(applicationContext) }
+    private lateinit var screen: Screen
+    private lateinit var page: LinearLayout
+    private lateinit var link: EditText
+    private lateinit var paste: Button
+    private lateinit var find: Button
+    private lateinit var status: TextView
+    private lateinit var results: LinearLayout
+    private lateinit var save: SaveButton
+    private lateinit var history: LinearLayout
+    private var request = 0
+    private var busy = false
+    private var lastSaved: Saved? = null
+    private val observer: () -> Unit = { reflectTransfer() }
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        screen = lastNonConfigurationInstance as? Screen ?: Screen()
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+            setBackgroundColor(getColor(R.color.page))
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            if (Build.VERSION.SDK_INT < 35) window.setDecorFitsSystemWindows(false)
+            scroll.setOnApplyWindowInsetsListener { v, insets ->
+                val bars = insets.getInsets(WindowInsets.Type.systemBars() or
+                    WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                insets
+            }
+        }
+        page = column().apply {
+            val padding = dp(if (resources.configuration.screenWidthDp < 350) 16 else 24)
+            setPadding(padding, dp(14), padding, dp(36))
+            isFocusableInTouchMode = true
+        }
+        scroll.addView(page, FrameLayout.LayoutParams(
+            minOf(dp(580), resources.displayMetrics.widthPixels), WRAP_CONTENT, Gravity.CENTER_HORIZONTAL
+        ))
+        scroll.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+            val width = minOf(dp(580), view.width - view.paddingLeft - view.paddingRight)
+            if (width > 0 && width != page.layoutParams.width) {
+                page.layoutParams = page.layoutParams.apply { this.width = width }
+            }
+        }
+        setContentView(scroll)
+        buildForm()
+        page.requestFocus()
+        when {
+            state != null -> {
+                val post = screen.post
+                link.setText(state.getString("text").orEmpty())
+                if (post != null) showPost(post, false)
+                else if (state.getBoolean("looking")) lookup()
+            }
+            intent.action == Intent.ACTION_SEND -> receive(intent)
+        }
+    }
+
+    override fun onRetainNonConfigurationInstance(): Any = screen
+
+    override fun onSaveInstanceState(out: Bundle) {
+        out.putString("text", link.text.toString())
+        out.putBoolean("looking", screen.loading)
+        super.onSaveInstanceState(out)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        Transfers.listener = observer
+        reflectTransfer()
+        showHistory()
+    }
+
+    override fun onStop() {
+        if (Transfers.listener === observer) Transfers.listener = null
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        request++
+        workers.shutdownNow()
+        super.onDestroy()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == Intent.ACTION_SEND) {
+            setIntent(intent)
+            receive(intent)
+        }
+    }
+
+    private fun receive(shared: Intent) {
+        val text = runCatching { shared.getCharSequenceExtra(Intent.EXTRA_TEXT)?.take(8192)?.toString() }.getOrNull()
+        setLink(text)
+        (page.parent as ScrollView).scrollTo(0, 0)
+    }
+
+    private fun setLink(text: String?) {
+        val id = Links.id(text.orEmpty())
+        if (id == null) {
+            message("x.com 또는 twitter.com의 게시물 링크를 확인해 주세요.", true)
+            return
+        }
+        link.setText("https://x.com/i/status/$id")
+        page.requestFocus()
+        hideKeyboard()
+    }
+
+    private fun buildForm() {
+        val bar = page.put(row())
+        val icon = ImageView(this).apply {
+            setImageResource(R.drawable.download)
+            setColorFilter(getColor(R.color.accent))
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        bar.put(icon, width = dp(26), height = dp(26))
+        bar.put(label("dlTwi", 23, bold = true), width = 0, weight = 1f, left = 5)
+        bar.put(action("사용법") { help() }, width = WRAP_CONTENT)
+
+        val title = page.put(label("X 게시물 링크", 26, bold = true), top = 36)
+        title.isAccessibilityHeading = true
+        val field = page.put(row(), top = 14)
+        field.background = box(14, R.color.surface, R.color.edge)
+        field.setPadding(dp(14), dp(5), dp(5), dp(5))
+        link = field.put(EditText(this).apply {
+            id = View.generateViewId()
+            isSaveEnabled = false
+            hint = "https://x.com/…"
+            setTextColor(getColor(R.color.ink))
+            setHintTextColor(getColor(R.color.muted))
+            setTextSize(16f)
+            background = null
+            setPadding(0, 0, dp(4), 0)
+            minHeight = dp(48)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            filters = arrayOf(InputFilter.LengthFilter(8192))
+            setSingleLine(true)
+            setOnEditorActionListener { _, action, _ ->
+                if (action == EditorInfo.IME_ACTION_SEARCH) { lookup(); true } else false
+            }
+            setOnFocusChangeListener { _, focused ->
+                field.background = if (focused) box(14, R.color.surface, R.color.accent, 2)
+                    else box(14, R.color.surface, R.color.edge)
+            }
+        }, width = 0, weight = 1f)
+        title.labelFor = link.id
+        paste = field.put(action("붙여넣기") {
+            if (link.text.isNotEmpty()) {
+                link.setText("")
+            } else {
+                val clip = getSystemService(ClipboardManager::class.java).primaryClip
+                val first = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+                setLink(first?.text?.take(8192)?.toString() ?: first?.uri?.toString())
+            }
+        }, width = WRAP_CONTENT)
+        find = page.put(action("미디어 찾기", true) {
+            if (screen.loading) resetResults() else lookup()
+        }, top = 12)
+        status = page.put(label("", 14, R.color.muted), top = 12)
+        status.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        status.visibility = View.GONE
+        results = page.put(column())
+        save = page.put(SaveButton(this), top = 10, height = dp(80))
+        save.visibility = View.GONE
+        save.setOnClickListener {
+            when {
+                Transfers.batch != null -> Transfers.cancel()
+                save.isDone() -> lastSaved?.let(::open)
+                else -> startSaving()
+            }
+        }
+        page.put(label("게시물 번호로 FxTwitter에서 찾고, 파일을 찾지 못하면 VxTwitter에 요청해요.",
+            13, R.color.muted), top = 12)
+        history = page.put(column(), top = 32)
+        link.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                paste.text = if (s.isNullOrEmpty()) "붙여넣기" else "지우기"
+                resetResults()
+            }
+        })
+    }
+
+    private fun hideKeyboard() {
+        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(link.windowToken, 0)
+    }
+
+    private fun message(copy: String, error: Boolean = false) {
+        status.text = copy
+        status.setTextColor(getColor(if (error) R.color.danger else R.color.muted))
+        status.visibility = if (copy.isBlank()) View.GONE else View.VISIBLE
+    }
+
+    private fun resetResults() {
+        request++
+        screen.loading = false
+        screen.post = null
+        results.removeAllViews()
+        find.text = "미디어 찾기"
+        find.visibility = if (Transfers.batch == null) View.VISIBLE else View.GONE
+        if (Transfers.batch == null) {
+            message("")
+            save.visibility = View.GONE
+        }
+    }
+
+    private fun lookup() {
+        if (screen.loading || Transfers.batch != null) return
+        val id = Links.id(link.text.toString())
+        if (id == null) {
+            message("X의 공개 게시물 링크를 입력해 주세요.", true)
+            link.requestFocus()
+            return
+        }
+        hideKeyboard()
+        page.requestFocus()
+        resetResults()
+        val own = request
+        screen.loading = true
+        message("영상과 사진을 찾고 있어요.")
+        find.text = "조회 취소"
+        workers.execute {
+            val response = runCatching { resolve(id) }
+            runOnUiThread {
+                if (own != request || isDestroyed) return@runOnUiThread
+                screen.loading = false
+                find.text = "다시 찾기"
+                response.fold({ showPost(it, true) }, {
+                    message((it as? LookupFailure)?.message ?: "다시 시도해 주세요.", true)
+                })
+            }
+        }
+    }
+
+    private fun showPost(post: Post, fresh: Boolean) {
+        screen.post = post
+        if (fresh) {
+            screen.selected.clear()
+            screen.selected.addAll(post.items.map { it.number })
+            screen.formats.clear()
+        }
+        message("")
+        find.visibility = View.GONE
+        results.removeAllViews()
+        val author = if (post.author.isEmpty()) "미디어" else "@${post.author}"
+        results.put(label("$author  ·  ${post.items.size}개", 17, bold = true), top = 24)
+        post.items.forEach { item ->
+            val line = results.put(row(), top = 10)
+            val preview = line.put(ImageView(this).apply {
+                setBackgroundColor(getColor(R.color.soft))
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                clipToOutline = true
+                outlineProvider = object : ViewOutlineProvider() {
+                    override fun getOutline(v: View, o: Outline) {
+                        o.setRoundRect(0, 0, v.width, v.height, dp(10).toFloat())
+                    }
+                }
+                contentDescription = "${item.number}번 미리보기"
+            }, width = dp(72), height = dp(72))
+            if (item.preview != null) loadThumbnail(item.preview, preview)
+            val meta = line.put(column(), width = 0, weight = 1f, left = 12)
+            val name = if (item.isPhoto) "사진" else "동영상"
+            val seconds = item.durationSeconds
+            val duration = if (seconds > 0) "  ·  %d:%02d".format(seconds / 60, seconds % 60) else ""
+            val title = "$name ${item.number}$duration"
+            meta.put(label(title, 15, bold = true))
+            if (item.formats.size > 1) {
+                val labels = item.formats.map(::formatLabel)
+                val quality = meta.put(action(labels[screen.formats[item.number] ?: 0] + "  ▾") { })
+                quality.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                quality.setPadding(0, 0, dp(4), 0)
+                quality.setOnClickListener {
+                    AlertDialog.Builder(this).setTitle("동영상 화질")
+                        .setSingleChoiceItems(labels.toTypedArray(), screen.formats[item.number] ?: 0) { d, i ->
+                            screen.formats[item.number] = i
+                            quality.text = labels[i] + "  ▾"
+                            d.dismiss()
+                        }.setNegativeButton("닫기", null).show()
+                }
+            } else {
+                val detail = item.formats.first().resolution.ifBlank { if (item.isPhoto) "원본" else "MP4" }
+                meta.put(label(detail, 14, R.color.muted), top = 4)
+            }
+            val box = line.put(MediaCheck(this), width = dp(48), height = dp(48))
+            box.contentDescription = "$title 선택"
+            box.isChecked = item.number in screen.selected
+            box.setOnCheckedChangeListener { _, checked ->
+                if (checked) screen.selected.add(item.number) else screen.selected.remove(item.number)
+                save.idle(screen.selected.size)
+            }
+            results.rule(10)
+        }
+        save.visibility = View.VISIBLE
+        save.idle(screen.selected.size)
+    }
+
+    private fun formatLabel(format: Format): String = format.resolution.ifEmpty {
+        if (format.bitrate > 0) "${format.bitrate / 1000} kbps" else "MP4"
+    }
+
+    private fun loadThumbnail(url: String, view: ImageView) {
+        workers.execute {
+            val image = runCatching {
+                val bytes = Network.thumbnail(url)
+                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+                if (opts.outWidth !in 1..16384 || opts.outHeight !in 1..16384) return@execute
+                while (maxOf(opts.outWidth, opts.outHeight) / opts.inSampleSize > 640) opts.inSampleSize *= 2
+                opts.inJustDecodeBounds = false
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            }.getOrNull()
+            runOnUiThread {
+                if (!isDestroyed && image != null) view.setImageBitmap(image)
+            }
+        }
+    }
+
+    private fun startSaving() {
+        val post = screen.post ?: return
+        val files = post.items.filter { it.number in screen.selected }.map { item ->
+            Choice(item.number, item.isPhoto, item.formats[screen.formats[item.number] ?: 0])
+        }
+        Transfers.start(this, Batch(post.id, post.author, files))
+    }
+
+    private fun reflectTransfer() {
+        val progress = Transfers.progress
+        if (progress != null) {
+            if (!busy) {
+                busy = true
+                results.visibility = View.GONE
+                find.visibility = View.GONE
+                link.isEnabled = false
+                paste.isEnabled = false
+                save.visibility = View.VISIBLE
+                message("Download/dlTwi에 저장 중")
+            }
+            save.show(progress)
+            return
+        }
+        val outcome = Transfers.outcome
+        if (!busy && outcome == null) return
+        busy = false
+        results.visibility = View.VISIBLE
+        link.isEnabled = true
+        paste.isEnabled = true
+        val hasPost = screen.post != null
+        find.visibility = if (hasPost) View.GONE else View.VISIBLE
+        save.visibility = if (hasPost) View.VISIBLE else View.GONE
+        save.idle(if (hasPost) screen.selected.size else 0)
+        if (outcome != null) {
+            message(outcome.message, !outcome.success)
+            if (hasPost && outcome.success) {
+                lastSaved = library.recent().firstOrNull()
+                if (lastSaved != null) save.complete()
+            }
+            Transfers.outcome = null
+            showHistory()
+        }
+    }
+
+    private fun help() {
+        AlertDialog.Builder(this).setTitle("공개 게시물 저장")
+            .setMessage("X에서 게시물의 공유 메뉴를 열고 dlTwi를 선택하세요. 링크를 복사해 붙여넣어도 됩니다.\n\n미디어 찾기를 누른 다음 저장할 파일을 고르세요. 화질이 여러 개면 해상도를 눌러 바꿀 수 있어요. 저장 중 버튼을 누르면 취소됩니다.\n\n공개 MP4 영상과 사진을 지원합니다. 저장 권한이 있는 파일만 내려받으세요. 비공개 게시물이나 로그인이 필요한 콘텐츠는 지원하지 않아요.")
+            .setPositiveButton("닫기", null).show()
+    }
+
+    private fun showHistory() {
+        history.removeAllViews()
+        val files = library.recent()
+        val header = history.put(row())
+        header.put(label("최근 저장", 19, bold = true).apply { isAccessibilityHeading = true },
+            width = 0, weight = 1f)
+        header.put(action("다운로드 폴더") {
+            launch(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS), "다운로드 폴더를 열 수 없어요.")
+        }, width = WRAP_CONTENT)
+        history.rule()
+        if (files.isEmpty()) {
+            history.put(label("아직 저장한 파일이 없어요.", 16, bold = true), top = 24)
+            history.put(label("X에서 공유를 누르고 dlTwi를 선택해 보세요.", 14, R.color.muted), top = 6)
+            return
+        }
+        for (file in files) {
+            val item = history.put(column())
+            item.background = states()
+            item.isFocusable = true
+            item.setPadding(dp(8), dp(14), dp(8), dp(14))
+            item.put(label(file.name, 15, bold = true))
+            val date = DateFormat.format("MM.dd HH:mm", file.time)
+            val size = Formatter.formatShortFileSize(this, file.size)
+            item.put(label("$size  ·  $date", 13, R.color.muted), top = 2)
+            item.contentDescription = "${file.name} 열기, $size, $date"
+            item.setOnClickListener { open(file) }
+            history.rule()
+        }
+        history.put(action("기록 지우기") {
+            AlertDialog.Builder(this).setTitle("저장 기록을 지울까요?")
+                .setMessage("다운로드한 파일은 기기에 남아요.")
+                .setNegativeButton("취소", null)
+                .setPositiveButton("지우기") { _, _ -> library.clear(); showHistory() }.show()
+        }, top = 8)
+    }
+
+    private fun open(file: Saved) {
+        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(file.uri, file.mime)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        launch(intent, "파일이 삭제됐거나 열 수 있는 앱이 없어요.")
+    }
+
+    private fun launch(intent: Intent, error: String) {
+        try {
+            startActivity(intent)
+        } catch (_: RuntimeException) {
+            Toast.makeText(this, error, Toast.LENGTH_LONG).show()
+        }
+    }
+}

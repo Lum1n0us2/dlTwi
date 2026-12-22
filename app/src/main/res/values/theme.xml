@@ -1,0 +1,31 @@
+<resources>
+    <color name="brand">#005950</color>
+    <color name="page">#F6F7F4</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="ink">#142724</color>
+    <color name="muted">#50635F</color>
+    <color name="accent">#006359</color>
+    <color name="on_accent">#FFFFFF</color>
+    <color name="soft">#DDEFEA</color>
+    <color name="line">#D6DFDA</color>
+    <color name="edge">#788C87</color>
+    <color name="danger">#A12631</color>
+    <bool name="light">true</bool>
+    <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/page</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:colorControlActivated">@color/accent</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:windowLightStatusBar">@bool/light</item>
+        <item name="android:windowLightNavigationBar">@bool/light</item>
+        <item name="android:statusBarColor">@color/page</item>
+        <item name="android:navigationBarColor">@color/page</item>
+        <item name="android:forceDarkAllowed">false</item>
+        <item name="android:textColorPrimary">@color/ink</item>
+        <item name="android:textColorSecondary">@color/muted</item>
+        <item name="android:alertDialogTheme">@style/Dialog</item>
+    </style>
+    <style name="Dialog" parent="@android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorAccent">@color/accent</item>
+    </style>
+</resources>
