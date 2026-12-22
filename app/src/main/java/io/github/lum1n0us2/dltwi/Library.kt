@@ -1,42 +1,74 @@
 package io.github.lum1n0us2.dltwi
 
+import android.app.Application
 import android.content.ContentValues
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns
 import org.json.JSONArray
-import org.json.JSONObject
 import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.CancellationException
 
 data class Choice(val number: Int, val photo: Boolean, val format: Format)
 data class Batch(val id: String, val author: String, val files: List<Choice>)
-data class Saved(val name: String, val uri: Uri, val mime: String, val size: Long, val time: Long)
+data class Saved(val name: String, val uri: Uri, val mime: String, val size: Long, val time: Long) {
+    val video get() = mime.startsWith("video/")
+    private val source by lazy {
+        Regex("""^([A-Za-z0-9_]{1,15})_([0-9]{1,20})_[1-4]\.[a-zA-Z0-9]+$""").matchEntire(name)
+    }
+    val author get() = source?.groupValues?.get(1)?.takeUnless { it == "X" }
+    val postId get() = source?.groupValues?.get(2)
+}
 
-class Library(private val context: Context) {
-    private val prefs = context.getSharedPreferences("library", Context.MODE_PRIVATE)
+class DlTwi : Application() {
+    val library by lazy { Library(this) }
+}
 
-    fun recent(): List<Saved> {
-        val data = JSONArray(prefs.getString("files", "[]"))
-        return (0 until data.length()).map { i ->
-            val item = data.getJSONObject(i)
-            Saved(item.getString("name"), Uri.parse(item.getString("uri")),
-                item.getString("mime"), item.getLong("size"), item.getLong("time"))
+class Library(private val context: Context) : SQLiteOpenHelper(context, "history.db", null, 1) {
+    private val legacy = context.getSharedPreferences("library", Context.MODE_PRIVATE)
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE saved (
+            uri TEXT UNIQUE NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL,
+            size INTEGER NOT NULL, time INTEGER NOT NULL)""")
+        val data = runCatching { JSONArray(legacy.getString("files", "[]")) }.getOrNull() ?: return
+        for (i in data.length() - 1 downTo 0) {
+            val item = data.optJSONObject(i) ?: continue
+            val uri = Uri.parse(item.optString("uri"))
+            if (uri.scheme != "content" || uri.authority != "media") continue
+            insert(db, Saved(item.optString("name"), uri, item.optString("mime"),
+                item.optLong("size"), item.optLong("time")))
         }
     }
 
-    fun clear() = prefs.edit().remove("files").apply()
+    override fun onOpen(db: SQLiteDatabase) {
+        if (legacy.contains("files")) legacy.edit().remove("files").apply()
+    }
 
-    fun record(saved: Saved) {
-        val array = JSONArray()
-        for (entry in (listOf(saved) + recent()).take(20)) {
-            array.put(JSONObject().put("name", entry.name).put("uri", entry.uri.toString())
-                .put("mime", entry.mime).put("size", entry.size).put("time", entry.time))
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+
+    private fun insert(db: SQLiteDatabase, file: Saved) {
+        db.execSQL("INSERT OR REPLACE INTO saved (uri,name,mime,size,time) VALUES(?,?,?,?,?)",
+            arrayOf<Any>(file.uri.toString(), file.name, file.mime, file.size, file.time))
+    }
+
+    fun record(saved: Saved) = insert(writableDatabase, saved)
+    fun clear() = writableDatabase.delete("saved", null, null)
+    fun forget(file: Saved) = writableDatabase.delete("saved", "uri=?", arrayOf(file.uri.toString()))
+
+    fun recent(limit: Int = 8): List<Saved> = readableDatabase.query(
+        "saved", arrayOf("name", "uri", "mime", "size", "time"), null, null, null, null,
+        "rowid DESC", limit.toString()
+    ).use { rows ->
+        buildList {
+            while (rows.moveToNext()) add(Saved(rows.getString(0), Uri.parse(rows.getString(1)),
+                rows.getString(2), rows.getLong(3), rows.getLong(4)))
         }
-        prefs.edit().putString("files", array.toString()).apply()
     }
 
     fun write(

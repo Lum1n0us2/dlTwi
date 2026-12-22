@@ -22,8 +22,8 @@ fun Context.box(radius: Int, fill: Int, border: Int? = null, thickness: Int = 1)
         if (border != null) it.setStroke(dp(thickness), getColor(border))
     }
 
-fun Context.states(primary: Boolean = false) = StateListDrawable().apply {
-    val fill = if (primary) R.color.accent else R.color.page
+fun Context.states(primary: Boolean = false, surface: Int = R.color.page) = StateListDrawable().apply {
+    val fill = if (primary) R.color.accent else surface
     addState(intArrayOf(-android.R.attr.state_enabled), box(14, R.color.line))
     addState(intArrayOf(android.R.attr.state_pressed), box(14, if (primary) R.color.ink else R.color.line))
     addState(intArrayOf(android.R.attr.state_focused),

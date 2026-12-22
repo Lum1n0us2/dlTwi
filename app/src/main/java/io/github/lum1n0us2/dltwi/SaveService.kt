@@ -106,7 +106,7 @@ class SaveService : Service() {
     }
 
     private fun save(batch: Batch): Outcome {
-        val library = Library(applicationContext)
+        val library = (application as DlTwi).library
         val stopped = Transfers.cancelled
         val count = batch.files.size
         var saved = 0
@@ -137,7 +137,7 @@ class SaveService : Service() {
                     }
                 }
                 saved++
-                main.post { library.record(entry) }
+                library.record(entry)
             } catch (_: Exception) {
                 if (stopped.get()) break
             }

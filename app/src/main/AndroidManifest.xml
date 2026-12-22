@@ -4,6 +4,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <application
+        android:name=".DlTwi"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="dlTwi"
@@ -24,6 +25,7 @@
                 <data android:mimeType="text/plain"/>
             </intent-filter>
         </activity>
+        <activity android:name=".GalleryActivity" android:exported="false" />
         <service android:name=".SaveService" android:exported="false"
             android:foregroundServiceType="dataSync"/>
     </application>

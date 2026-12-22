@@ -1,6 +1,6 @@
 # Third-party notices
 
-Lucian UX/UI Prompt [#004](https://lucianlabs.dev/uxui-prompt/#004), [#433](https://lucianlabs.dev/uxui-prompt/#433) and theme tokens. Adapted for Kotlin and Android.
+Lucian UX/UI Prompt [#004](https://lucianlabs.dev/uxui-prompt/#004), [#292](https://lucianlabs.dev/uxui-prompt/#292), [#433](https://lucianlabs.dev/uxui-prompt/#433) and theme tokens. Adapted for Kotlin and Android.
 
 MIT License
 

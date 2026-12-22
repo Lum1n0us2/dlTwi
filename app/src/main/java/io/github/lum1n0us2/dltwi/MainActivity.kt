@@ -13,8 +13,6 @@ import android.text.Editable
 import android.text.InputFilter
 import android.text.InputType
 import android.text.TextWatcher
-import android.text.format.DateFormat
-import android.text.format.Formatter
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -35,7 +33,11 @@ private class Screen {
 class MainActivity : Activity() {
     internal var resolve: (String) -> Post = { Lookup.resolve(it) }
     private val workers = Executors.newFixedThreadPool(4)
-    private val library by lazy { Library(applicationContext) }
+    private val library by lazy { (application as DlTwi).library }
+    private val thumbnails by lazy { Thumbnails(this) }
+    private lateinit var form: LinearLayout
+    private lateinit var toggle: Button
+    private var expanded = false
     private lateinit var screen: Screen
     private lateinit var page: LinearLayout
     private lateinit var link: EditText
@@ -86,6 +88,7 @@ class MainActivity : Activity() {
         page.requestFocus()
         when {
             state != null -> {
+                expanded = state.getBoolean("expanded")
                 val post = screen.post
                 link.setText(state.getString("text").orEmpty())
                 if (post != null) showPost(post, false)
@@ -100,6 +103,7 @@ class MainActivity : Activity() {
     override fun onSaveInstanceState(out: Bundle) {
         out.putString("text", link.text.toString())
         out.putBoolean("looking", screen.loading)
+        out.putBoolean("expanded", expanded)
         super.onSaveInstanceState(out)
     }
 
@@ -117,6 +121,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         request++
+        thumbnails.close()
         workers.shutdownNow()
         super.onDestroy()
     }
@@ -130,6 +135,7 @@ class MainActivity : Activity() {
     }
 
     private fun receive(shared: Intent) {
+        expand(true)
         val text = runCatching { shared.getCharSequenceExtra(Intent.EXTRA_TEXT)?.take(8192)?.toString() }.getOrNull()
         setLink(text)
         (page.parent as ScrollView).scrollTo(0, 0)
@@ -155,11 +161,19 @@ class MainActivity : Activity() {
         }
         bar.put(icon, width = dp(26), height = dp(26))
         bar.put(label("dlTwi", 23, bold = true), width = 0, weight = 1f, left = 5)
+        toggle = bar.put(action("링크 추가") {
+            expand(!expanded)
+            if (!expanded) {
+                hideKeyboard()
+                page.requestFocus()
+            }
+        }, width = WRAP_CONTENT)
         bar.put(action("사용법") { help() }, width = WRAP_CONTENT)
 
-        val title = page.put(label("X 게시물 링크", 26, bold = true), top = 36)
+        form = page.put(column())
+        val title = form.put(label("X 게시물 링크", 26, bold = true), top = 28)
         title.isAccessibilityHeading = true
-        val field = page.put(row(), top = 14)
+        val field = form.put(row(), top = 14)
         field.background = box(14, R.color.surface, R.color.edge)
         field.setPadding(dp(14), dp(5), dp(5), dp(5))
         link = field.put(EditText(this).apply {
@@ -194,25 +208,26 @@ class MainActivity : Activity() {
                 setLink(first?.text?.take(8192)?.toString() ?: first?.uri?.toString())
             }
         }, width = WRAP_CONTENT)
-        find = page.put(action("미디어 찾기", true) {
+        find = form.put(action("미디어 찾기", true) {
             if (screen.loading) resetResults() else lookup()
         }, top = 12)
-        status = page.put(label("", 14, R.color.muted), top = 12)
+        status = form.put(label("", 14, R.color.muted), top = 12)
         status.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         status.visibility = View.GONE
-        results = page.put(column())
-        save = page.put(SaveButton(this), top = 10, height = dp(80))
+        results = form.put(column())
+        save = form.put(SaveButton(this), top = 10, height = dp(80))
         save.visibility = View.GONE
         save.setOnClickListener {
             when {
                 Transfers.batch != null -> Transfers.cancel()
-                save.isDone() -> lastSaved?.let(::open)
+                save.isDone() -> lastSaved?.let { openFile(it) }
                 else -> startSaving()
             }
         }
-        page.put(label("게시물 번호로 FxTwitter에서 찾고, 파일을 찾지 못하면 VxTwitter에 요청해요.",
+        form.put(label("게시물 번호로 FxTwitter에서 찾고, 파일을 찾지 못하면 VxTwitter에 요청해요.",
             13, R.color.muted), top = 12)
-        history = page.put(column(), top = 32)
+        form.setPadding(0, 0, 0, dp(20))
+        history = page.put(column(), top = 12)
         link.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
@@ -369,6 +384,8 @@ class MainActivity : Activity() {
         val progress = Transfers.progress
         if (progress != null) {
             if (!busy) {
+                expand(true)
+                toggle.visibility = View.GONE
                 busy = true
                 results.visibility = View.GONE
                 find.visibility = View.GONE
@@ -391,6 +408,7 @@ class MainActivity : Activity() {
         save.visibility = if (hasPost) View.VISIBLE else View.GONE
         save.idle(if (hasPost) screen.selected.size else 0)
         if (outcome != null) {
+            expand(true)
             message(outcome.message, !outcome.success)
             if (hasPost && outcome.success) {
                 lastSaved = library.recent().firstOrNull()
@@ -407,46 +425,65 @@ class MainActivity : Activity() {
             .setPositiveButton("닫기", null).show()
     }
 
+    private fun expand(show: Boolean) {
+        expanded = show
+        form.visibility = if (show) View.VISIBLE else View.GONE
+        toggle.text = if (show) "접기" else "링크 추가"
+    }
+
     private fun showHistory() {
         history.removeAllViews()
         val files = library.recent()
-        val header = history.put(row())
-        header.put(label("최근 저장", 19, bold = true).apply { isAccessibilityHeading = true },
-            width = 0, weight = 1f)
-        header.put(action("다운로드 폴더") {
+        toggle.visibility = if (files.isEmpty() || busy) View.GONE else View.VISIBLE
+        expand(expanded || files.isEmpty() || busy)
+        val folder = action("다운로드 폴더") {
             launch(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS), "다운로드 폴더를 열 수 없어요.")
-        }, width = WRAP_CONTENT)
-        history.rule()
+        }
         if (files.isEmpty()) {
+            val header = history.put(row())
+            header.put(label("최근 저장", 19, bold = true).apply { isAccessibilityHeading = true },
+                width = 0, weight = 1f)
+            header.put(folder, width = WRAP_CONTENT)
+            history.rule()
             history.put(label("아직 저장한 파일이 없어요.", 16, bold = true), top = 24)
             history.put(label("X에서 공유를 누르고 dlTwi를 선택해 보세요.", 14, R.color.muted), top = 6)
             return
         }
-        for (file in files) {
-            val item = history.put(column())
-            item.background = states()
-            item.isFocusable = true
-            item.setPadding(dp(8), dp(14), dp(8), dp(14))
-            item.put(label(file.name, 15, bold = true))
-            val date = DateFormat.format("MM.dd HH:mm", file.time)
-            val size = Formatter.formatShortFileSize(this, file.size)
-            item.put(label("$size  ·  $date", 13, R.color.muted), top = 2)
-            item.contentDescription = "${file.name} 열기, $size, $date"
-            item.setOnClickListener { open(file) }
-            history.rule()
+        fun tile(file: Saved, wide: Boolean) = GalleryTile(this, thumbnails, wide).apply {
+            isFocusable = true
+            bind(file)
+            setOnClickListener { openFile(file) }
+            setOnLongClickListener { fileOptions(file, ::showHistory); true }
         }
-        history.put(action("기록 지우기") {
+        history.put(tile(files.first(), true))
+        val panel = history.put(column(), top = 16)
+        panel.background = box(18, R.color.surface)
+        panel.setPadding(dp(10), dp(4), dp(10), dp(12))
+        val heading = panel.put(action("최근 다운로드") {
+            startActivity(Intent(this, GalleryActivity::class.java))
+        })
+        heading.textSize = 17f
+        heading.gravity = Gravity.CENTER_VERTICAL or Gravity.START
+        heading.setPadding(dp(4), 0, dp(4), 0)
+        heading.setTextColor(getColor(R.color.ink))
+        heading.background = states(surface = R.color.surface)
+        heading.contentDescription = "최근 다운로드 전체 보기"
+        heading.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, R.drawable.gallery_arrow, 0)
+        files.chunked(4).forEach { group ->
+            val line = panel.put(row(), top = 4)
+            repeat(4) { index ->
+                val view = group.getOrNull(index)?.let { tile(it, false) } ?: Space(this)
+                line.put(view, width = 0, weight = 1f, left = if (index == 0) 0 else 4)
+            }
+        }
+        val footer = history.put(row(), top = 8)
+        footer.put(folder, width = 0, weight = 1f)
+        footer.put(action("기록 지우기") {
             AlertDialog.Builder(this).setTitle("저장 기록을 지울까요?")
                 .setMessage("다운로드한 파일은 기기에 남아요.")
                 .setNegativeButton("취소", null)
                 .setPositiveButton("지우기") { _, _ -> library.clear(); showHistory() }.show()
-        }, top = 8)
-    }
-
-    private fun open(file: Saved) {
-        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(file.uri, file.mime)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        launch(intent, "파일이 삭제됐거나 열 수 있는 앱이 없어요.")
+        }, width = 0, weight = 1f)
     }
 
     private fun launch(intent: Intent, error: String) {

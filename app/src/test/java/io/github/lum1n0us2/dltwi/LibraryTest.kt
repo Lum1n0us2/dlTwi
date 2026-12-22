@@ -2,6 +2,7 @@ package io.github.lum1n0us2.dltwi
 
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.Context
 import android.database.Cursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
@@ -19,7 +20,8 @@ import java.util.concurrent.CancellationException
 
 class TestDownloads : ContentProvider() {
     val calls = mutableListOf<String>()
-    val file by lazy { File(context!!.cacheDir, "transfer") }
+    private var next = 1
+    val file get() = File(context!!.cacheDir, "transfer-1")
 
     override fun onCreate() = true
     override fun getType(uri: Uri) = "video/mp4"
@@ -27,10 +29,10 @@ class TestDownloads : ContentProvider() {
         assertEquals("Download/dlTwi", values?.getAsString(MediaColumns.RELATIVE_PATH))
         assertEquals(1, values?.getAsInteger(MediaColumns.IS_PENDING))
         calls.add("pending")
-        return Uri.withAppendedPath(uri, "1")
+        return Uri.withAppendedPath(uri, (next++).toString())
     }
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor =
-        ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_WRITE_ONLY or
+        ParcelFileDescriptor.open(File(context!!.cacheDir, "transfer-${uri.lastPathSegment}"), ParcelFileDescriptor.MODE_WRITE_ONLY or
             ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE)
 
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int {
@@ -40,6 +42,7 @@ class TestDownloads : ContentProvider() {
     }
 
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int {
+        File(context!!.cacheDir, "transfer-${uri.lastPathSegment}").delete()
         calls.add("discard")
         return 1
     }
@@ -51,6 +54,25 @@ class TestDownloads : ContentProvider() {
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class LibraryTest {
+    @Test fun upgradesV1RecordsOnceAndKeepsOrder() {
+        val context = RuntimeEnvironment.getApplication()
+        val prefs = context.getSharedPreferences("library", Context.MODE_PRIVATE)
+        prefs.edit().putString("files", """[
+          {"uri":"content://media/external/downloads/2","name":"fox_7_1.mp4","mime":"video/mp4","size":10,"time":2},
+          {"uri":"content://media/external/downloads/1","name":"a_b_4_1.jpg","mime":"image/jpeg","size":11,"time":1}
+        ]""").commit()
+        Library(context).use {
+            val files = it.recent()
+            assertEquals(listOf("fox", "a_b"), files.map { f -> f.author })
+            assertEquals(listOf("7", "4"), files.map { f -> f.postId })
+            assertTrue(files[0].video)
+            assertFalse(files[1].video)
+            it.forget(files[0])
+        }
+        assertFalse(prefs.contains("files"))
+        Library(context).use { assertEquals("a_b", it.recent().single().author) }
+    }
+
     @Test fun commitsOnlyCompleteDownloads() {
         val provider = Robolectric.buildContentProvider(TestDownloads::class.java).create("media").get()
         val library = Library(RuntimeEnvironment.getApplication())
@@ -67,10 +89,14 @@ class LibraryTest {
             library.write("cancel", FileType.MP4, data.inputStream(), 64, { true }) {}
         }
         assertEquals(listOf("pending", "publish", "pending", "discard", "pending", "discard"), provider.calls)
-        for (i in 1..25) library.record(file.copy(name = "$i.mp4"))
-        assertEquals(20, library.recent().size)
+        for (i in 1..25) library.record(file.copy(name = "$i.mp4",
+            uri = Uri.parse("content://media/external/downloads/$i")))
+        assertEquals(8, library.recent().size)
+        assertEquals(25, library.recent(Int.MAX_VALUE).size)
         assertEquals("25.mp4", library.recent().first().name)
         library.clear()
         assertTrue(library.recent().isEmpty())
+        assertArrayEquals(data, provider.file.readBytes())
+        library.close()
     }
 }

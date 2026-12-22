@@ -1,0 +1,188 @@
+package io.github.lum1n0us2.dltwi
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.Canvas
+import android.graphics.Path
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
+import android.net.Uri
+import android.text.TextUtils
+import android.text.format.DateFormat
+import android.text.format.Formatter
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.ImageView
+import android.widget.Toast
+import java.util.concurrent.Future
+
+class GalleryTile(
+    private val host: Activity,
+    private val thumbnails: Thumbnails,
+    private val wide: Boolean = false
+) : FrameLayout(host) {
+    private var pending: Future<*>? = null
+    private var current: Saved? = null
+    private val photo = ImageView(host).apply {
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        scaleType = ImageView.ScaleType.CENTER_CROP
+    }
+    private val camera = ImageView(host).apply {
+        setImageResource(R.drawable.video)
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        val pad = host.dp(3)
+        setPadding(pad, pad, pad, pad)
+        background = GradientDrawable().apply {
+            setColor(0x80000000.toInt())
+            cornerRadius = host.dp(6).toFloat()
+        }
+    }
+    private val caption = if (wide) host.label("", 15, bold = true).apply {
+        setTextColor(Color.WHITE)
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    } else null
+    private val radius = if (wide) 16 else 10
+    private val corners = Path()
+
+    init {
+        background = host.box(radius, R.color.line)
+        clipToOutline = true
+        addView(photo, LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        val badge = host.dp(if (wide) 28 else 22)
+        addView(camera, LayoutParams(badge, badge, Gravity.TOP or Gravity.END).apply {
+            topMargin = host.dp(if (wide) 10 else 4)
+            marginEnd = topMargin
+        })
+        foreground = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed),
+                GradientDrawable().apply { setColor(0x44000000) })
+            addState(intArrayOf(android.R.attr.state_focused), ring())
+            addState(intArrayOf(android.R.attr.state_hovered), ring())
+        }
+        if (caption != null) {
+            val bar = host.row().apply {
+                setPadding(host.dp(14), 0, host.dp(4), 0)
+                setBackgroundColor(0xAF000000.toInt())
+            }
+            bar.put(caption, width = 0, weight = 1f)
+            bar.put(tool(R.drawable.send_file, "파일 공유") { current?.let { host.shareFile(it) } },
+                width = host.dp(48), height = host.dp(48))
+            bar.put(tool(R.drawable.more, "파일 정보와 작업") { performLongClick() },
+                width = host.dp(48), height = host.dp(48))
+            addView(bar, LayoutParams(MATCH_PARENT, LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        }
+    }
+
+    private fun ring() = GradientDrawable().apply {
+        setStroke(host.dp(3), host.getColor(R.color.accent))
+        cornerRadius = host.dp(radius).toFloat()
+    }
+
+    private fun tool(icon: Int, description: String, action: () -> Unit) = ImageButton(host).apply {
+        contentDescription = description
+        setImageResource(icon)
+        background = StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_pressed), GradientDrawable().apply { setColor(0x55FFFFFF) })
+            addState(intArrayOf(android.R.attr.state_focused), ring())
+            addState(intArrayOf(android.R.attr.state_hovered), ring())
+        }
+        setOnClickListener { action() }
+    }
+
+    override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+        val width = MeasureSpec.getSize(widthSpec)
+        val height = if (wide) (width * .51f).toInt().coerceAtLeast(host.dp(148)) else width
+        super.onMeasure(widthSpec, MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY))
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        corners.rewind()
+        val r = host.dp(radius).toFloat()
+        corners.addRoundRect(0f, 0f, w.toFloat(), h.toFloat(), r, r, Path.Direction.CW)
+    }
+
+    override fun dispatchDraw(canvas: Canvas) {
+        if (canvas.isHardwareAccelerated) return super.dispatchDraw(canvas)
+        canvas.save()
+        canvas.clipPath(corners)
+        super.dispatchDraw(canvas)
+        canvas.restore()
+    }
+
+    fun bind(file: Saved) {
+        if (current == file) return
+        pending?.cancel(false)
+        current = file
+        val type = if (file.video) "동영상" else "사진"
+        contentDescription = "$type 열기, ${file.name}, " +
+            DateFormat.format("MM.dd HH:mm", file.time)
+        camera.visibility = if (file.video) VISIBLE else GONE
+        caption?.text = file.author?.let { "@$it" } ?: file.name
+        photo.setImageDrawable(null)
+        pending = thumbnails.load(file, wide) { result ->
+            if (current == file) {
+                if (result == null) {
+                    photo.scaleType = ImageView.ScaleType.CENTER
+                    photo.setImageResource(android.R.drawable.ic_menu_gallery)
+                    photo.setColorFilter(host.getColor(R.color.muted))
+                    contentDescription = "$type 미리보기 없음, ${file.name} 열기"
+                } else {
+                    photo.clearColorFilter()
+                    photo.scaleType = ImageView.ScaleType.CENTER_CROP
+                    photo.setImageBitmap(result)
+                }
+            }
+        }
+    }
+}
+
+private fun Activity.launchMedia(intent: Intent) {
+    try {
+        startActivity(intent)
+    } catch (_: RuntimeException) {
+        Toast.makeText(this, "파일이나 연결할 앱을 찾을 수 없어요.", Toast.LENGTH_LONG).show()
+    }
+}
+
+fun Activity.openFile(file: Saved) {
+    launchMedia(Intent(Intent.ACTION_VIEW).setDataAndType(file.uri, file.mime)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+}
+
+private fun Activity.shareFile(file: Saved) {
+    val send = Intent(Intent.ACTION_SEND).setType(file.mime)
+        .putExtra(Intent.EXTRA_STREAM, file.uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    launchMedia(Intent.createChooser(send, "파일 공유"))
+}
+
+fun Activity.fileOptions(file: Saved, changed: () -> Unit) {
+    val options = linkedMapOf<String, () -> Unit>(
+        "파일 열기" to { openFile(file) },
+        "파일 공유" to { shareFile(file) }
+    )
+    file.postId?.let { id ->
+        options["X에서 게시물 보기"] = { launchMedia(Intent(Intent.ACTION_VIEW, Uri.parse("https://x.com/i/status/$id"))) }
+    }
+    options["기록에서 빼기"] = {
+        AlertDialog.Builder(this).setTitle("목록에서 이 파일을 뺄까요?")
+            .setMessage("기기에 저장한 파일은 그대로 남아요.")
+            .setNegativeButton("취소", null)
+            .setPositiveButton("빼기") { _, _ ->
+                (application as DlTwi).library.forget(file)
+                changed()
+            }.show()
+    }
+    val size = Formatter.formatShortFileSize(this, file.size)
+    val date = DateFormat.format("yyyy.MM.dd HH:mm", file.time)
+    AlertDialog.Builder(this).setTitle("${file.name}\n$size  ·  $date")
+        .setItems(options.keys.toTypedArray()) { _, i -> options.values.elementAt(i).invoke() }
+        .setNegativeButton("닫기", null).show()
+}
