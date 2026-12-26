@@ -47,6 +47,13 @@ jobs:
           adb shell settings put global transition_animation_scale 0
           adb shell settings put global animator_duration_scale 0
           adb shell input keyevent 82
+          adb shell dumpsys connectivity | grep -E 'VALIDATED|Active default network' | cut -c 1-250 | head -5 || true
+          for host in publish.x.com api.fxtwitter.com api.vxtwitter.com video.twimg.com; do
+            adb shell ping -c 1 -W 1 "$host" 2>&1 | head -1 || true
+          done
+          for url in 'https://publish.x.com/oembed?url=https%3A%2F%2Ftwitter.com%2Fi%2Fstatus%2F1577855540407197696' 'https://api.fxtwitter.com/status/1577855540407197696' 'https://api.vxtwitter.com/Twitter/status/1577855540407197696'; do
+            curl --max-time 9 -sS -o /dev/null -w "Host $url status=%{http_code} time=%{time_total}\\n" -A 'LumiTwiTake/2.0 (Android)' "$url" || true
+          done
           adb install LumiTwiTake-2.0.0.apk
           pkg=io.github.lum1n0us2.lumitwitake
           adb shell pm path "$pkg"
@@ -80,7 +87,14 @@ jobs:
               raise RuntimeError(label)
           wait('미디어 찾기')
           adb('am','start','-W','-a','android.intent.action.SEND','-t','text/plain','--es','android.intent.extra.TEXT','https://x.com/oshtru/status/1577855540407197696',pkg)
-          wait('2개 저장', True, 15)
+          try:
+              wait('2개 저장', True, 10)
+          except RuntimeError:
+              print('Checking public-only lookup')
+              print(adb("logcat -d | grep -Ei 'ssl|conscrypt|chromium|DnsResolver|cleartext|networksecurityconfig|unknownhost' | tail -18"))
+              wait('공개 링크로 다시 조회',True,3)
+              wait('이번만 조회',True,3)
+              wait('2개 저장',True,7)
           for _ in range(45):
               time.sleep(1)
               saved=adb('ls -l /sdcard/Download/LumiTwiTake 2>/dev/null || true')
