@@ -78,18 +78,10 @@ class MainActivity : ThemedActivity() {
             isVerticalScrollBarEnabled = false
             setBackgroundColor(getColor(R.color.page))
         }
-        if (Build.VERSION.SDK_INT >= 30) {
-            if (Build.VERSION.SDK_INT < 35) window.setDecorFitsSystemWindows(false)
-            host.setOnApplyWindowInsetsListener { v, insets ->
-                val bars = insets.getInsets(WindowInsets.Type.systemBars() or
-                    WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
-                v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-                insets
-            }
-        }
+        host.safeArea(ime = true)
         page = column().apply {
-            val padding = dp(if (resources.configuration.screenWidthDp < 350) 16 else 24)
-            setPadding(padding, dp(14), padding, dp(36))
+            val padding = dp(if (resources.configuration.screenWidthDp < 350) 16 else 20)
+            setPadding(padding, dp(12), padding, dp(32))
             isFocusableInTouchMode = true
         }
         scroll.addView(page, FrameLayout.LayoutParams(
@@ -225,7 +217,7 @@ class MainActivity : ThemedActivity() {
             background = android.graphics.drawable.RippleDrawable(
                 android.content.res.ColorStateList.valueOf(getColor(R.color.ink)),
                 box(28, R.color.accent), null)
-            elevation = dp(4).toFloat()
+            elevation = 0f
             contentDescription = "링크 추가"
             setOnClickListener {
                 expand(true)
@@ -240,21 +232,21 @@ class MainActivity : ThemedActivity() {
         })
 
         form = page.put(column())
-        val title = form.put(label("X 게시물 링크", 26, bold = true), top = 28)
+        val title = form.put(label("X 게시물 링크", 26, bold = true), top = 24)
         title.isAccessibilityHeading = true
         val field = form.put(row(), top = 12)
-        field.background = box(14, R.color.surface, R.color.edge)
-        field.setPadding(dp(14), dp(5), dp(5), dp(5))
+        field.background = box(10, R.color.surface, R.color.line)
+        field.setPadding(dp(14), dp(2), dp(4), dp(2))
         link = field.put(EditText(this).apply {
             id = View.generateViewId()
             isSaveEnabled = false
             hint = "https://x.com/…"
             setTextColor(getColor(R.color.ink))
-            setHintTextColor(getColor(R.color.muted))
-            setTextSize(16f)
+            setHintTextColor(getColor(R.color.placeholder))
+            setTextSize(15f)
             background = null
             setPadding(0, 0, dp(4), 0)
-            minHeight = dp(48)
+            minHeight = dp(44)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             filters = arrayOf(InputFilter.LengthFilter(8192))
@@ -263,8 +255,8 @@ class MainActivity : ThemedActivity() {
                 if (action == EditorInfo.IME_ACTION_SEARCH) { lookup(); true } else false
             }
             setOnFocusChangeListener { _, focused ->
-                field.background = if (focused) box(14, R.color.surface, R.color.accent, 2)
-                    else box(14, R.color.surface, R.color.edge)
+                field.background = if (focused) box(10, R.color.page, R.color.accent, 2)
+                    else box(10, R.color.surface, R.color.line)
             }
         }, width = 0, weight = 1f)
         title.labelFor = link.id
@@ -289,7 +281,7 @@ class MainActivity : ThemedActivity() {
         status.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         status.visibility = View.GONE
         results = form.put(column())
-        save = form.put(SaveButton(this), top = 10, height = dp(80))
+        save = form.put(SaveButton(this), top = 12, height = dp(48))
         save.visibility = View.GONE
         save.setOnClickListener {
             cancelQuick()
@@ -318,7 +310,7 @@ class MainActivity : ThemedActivity() {
 
     private fun message(copy: String, error: Boolean = false) {
         status.text = copy
-        status.setTextColor(getColor(if (error) R.color.danger else R.color.muted))
+        status.setTextColor(getColor(if (error) R.color.alert_text else R.color.muted))
         status.visibility = if (copy.isBlank()) View.GONE else View.VISIBLE
     }
 
@@ -442,8 +434,8 @@ class MainActivity : ThemedActivity() {
         resetResults()
         message(reason, true)
         find.text = "다시 찾기"
-        results.put(action("원문에서 직접 확인") {
-            val url = Links.canonical(link.text.toString()) ?: return@action
+        results.put(secondary("원문에서 직접 확인") {
+            val url = Links.canonical(link.text.toString()) ?: return@secondary
             pendingId = Links.id(url)
             startActivityForResult(Intent(this, XWebActivity::class.java)
                 .putExtra("id", pendingId).putExtra("url", url), XWebActivity.POST)
@@ -658,7 +650,7 @@ class MainActivity : ThemedActivity() {
                 link.isEnabled = false
                 paste.isEnabled = false
                 save.visibility = View.VISIBLE
-                message("Download/dlTwi에 저장 중")
+                message("Download/LumiTwiTake에 저장 중")
             }
             save.show(progress)
             return
@@ -768,7 +760,7 @@ class MainActivity : ThemedActivity() {
         AlertDialog.Builder(this).setItems(rows) { _, index ->
             when (index) {
                 0 -> launch(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS), "다운로드 폴더를 열 수 없어요.")
-                1 -> AlertDialog.Builder(this).setTitle("Download/dlTwi 폴더 구성")
+                1 -> AlertDialog.Builder(this).setTitle("Download/LumiTwiTake 폴더 구성")
                     .setSingleChoiceItems(Folders.entries.map { it.title }.toTypedArray(), library.folders.ordinal) { d, i ->
                         library.folders = Folders.entries[i]
                         d.dismiss()
@@ -807,7 +799,7 @@ class MainActivity : ThemedActivity() {
                     .setNegativeButton("취소", null)
                     .setPositiveButton("지우기") { _, _ -> library.clear(); showHistory() }.show()
             }
-        }.show()
+        }.sheet("설정")
     }
 
     private fun launch(intent: Intent, error: String) {

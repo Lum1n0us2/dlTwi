@@ -150,7 +150,7 @@ class SaveService : Service() {
             }
         }
         return when {
-            saved == count -> Outcome("파일 ${saved}개를 Download/dlTwi에 저장했어요.", true)
+            saved == count -> Outcome("파일 ${saved}개를 Download/LumiTwiTake에 저장했어요.", true)
             stopped.get() -> Outcome(if (saved == 0) "저장을 취소했어요." else "${saved}개를 저장하고 나머지는 취소했어요.", false)
             else -> Outcome("${count}개 중 ${saved}개 저장. 인터넷 연결과 저장 공간을 확인한 뒤 다시 시도해 주세요.", false)
         }

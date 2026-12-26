@@ -483,6 +483,8 @@ class ScreenTest {
         activity.resolve = { sample }
         option("빠른 저장")
         ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        main.idle()
+        assertTrue(activity.getSharedPreferences("options", android.content.Context.MODE_PRIVATE).getBoolean("quickSave", false))
         activity.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("X", clip))
         click("붙여넣기")
         awaitView { views().any { it is SaveButton } }

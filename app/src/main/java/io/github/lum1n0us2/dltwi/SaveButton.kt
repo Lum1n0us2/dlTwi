@@ -80,7 +80,8 @@ class SaveButton(context: Context) : Button(context) {
     private fun label(c: Canvas, value: String, x: Float, size: Float, max: Float, color: Int) {
         paint.color = color
         paint.style = Paint.Style.FILL
-        paint.typeface = Typeface.DEFAULT_BOLD
+        paint.typeface = Typeface.create(Typeface.DEFAULT, 600, false)
+        paint.fontFeatureSettings = "tnum"
         paint.textSize = size * resources.configuration.fontScale
         paint.textAlign = Paint.Align.CENTER
         val measured = paint.measureText(value)
@@ -90,7 +91,7 @@ class SaveButton(context: Context) : Button(context) {
 
     override fun onDraw(canvas: Canvas) {
         val density = resources.displayMetrics.density
-        val full = minOf(268f, width / density - 12f)
+        val full = width / density
         val half = if (!done) full / 2 else {
             val fold = ease.getInterpolation((elapsed / 600).coerceIn(0f, 1f))
             val open = spring.getInterpolation(((elapsed - 650) / 600).coerceIn(0f, 1f))
@@ -98,25 +99,26 @@ class SaveButton(context: Context) : Button(context) {
         }
         canvas.save()
         canvas.translate(width / 2f, height / 2f - if (isHovered) 2 * density else 0f)
-        val scale = if (isPressed) .97f * density else density
+        val scale = if (isPressed) .98f * density else density
         canvas.scale(scale, scale)
         if (isFocused) {
             paint.style = Paint.Style.STROKE
             paint.color = context.getColor(R.color.accent)
             paint.strokeWidth = 2f
-            canvas.drawRoundRect(-half - 4, -37f, half + 4, 37f, 37f, 37f, paint)
+            canvas.drawRoundRect(-half + 1, -23f, half - 1, 23f, 12f, 12f, paint)
         }
         val p = running
         paint.style = Paint.Style.FILL
         paint.color = when {
-            done -> context.getColor(R.color.accent)
-            p != null -> Color.rgb(25, 42, 40)
+            done -> context.getColor(R.color.accent_pressed)
+            p != null -> Color.rgb(30, 41, 59)
             !isEnabled -> context.getColor(R.color.line)
-            else -> context.getColor(R.color.ink)
+            isPressed -> context.getColor(R.color.accent_pressed)
+            else -> context.getColor(R.color.accent)
         }
-        canvas.drawRoundRect(-half, -33f, half, 33f, 33f, 33f, paint)
+        canvas.drawRoundRect(-half, -24f, half, 24f, 12f, 12f, paint)
         shape.rewind()
-        shape.addRoundRect(-half, -33f, half, 33f, 33f, 33f, Path.Direction.CW)
+        shape.addRoundRect(-half, -24f, half, 24f, 12f, 12f, Path.Direction.CW)
         canvas.clipPath(shape)
         when {
             done -> {
@@ -143,23 +145,19 @@ class SaveButton(context: Context) : Button(context) {
                 if (open > .1f) label(canvas, "저장 완료", 20f, 16f, open * 80, color)
             }
             p != null -> {
-                paint.shader = LinearGradient(-half, 0f, half, 0f, 0xff005950.toInt(),
-                    0xff087365.toInt(), Shader.TileMode.CLAMP)
-                canvas.drawRect(-half, -33f, -half + 2 * half * p.fraction, 33f, paint)
-                paint.shader = null
+                paint.color = context.getColor(R.color.accent)
+                canvas.drawRect(-half, -24f, -half + 2 * half * p.fraction, 24f, paint)
                 canvas.translate(0f, 12 * (1 - ease.getInterpolation((elapsed / 500).coerceAtMost(1f))))
                 label(canvas, p.label, -half * .5f, 19f, half - 20, Color.WHITE)
                 label(canvas, if (isEnabled) "${p.file}  취소" else "", half * .49f, 14f, half - 20, Color.WHITE)
             }
             else -> {
-                val color = context.getColor(if (isEnabled) R.color.page else R.color.muted)
-                paint.color = (color and 0xffffff) or 0x24000000
-                val x = -half + 33f
-                canvas.drawCircle(x, 0f, 24f, paint)
+                val color = context.getColor(if (isEnabled) R.color.on_accent else R.color.muted)
+                val x = -minOf(half - 20, 44f)
                 arrow.setTint(color)
                 arrow.setBounds(x.toInt() - 11, -11, x.toInt() + 11, 11)
                 arrow.draw(canvas)
-                label(canvas, if (isEnabled) "${count}개 저장" else "항목 선택", 12f, 17f, full - 110, color)
+                label(canvas, if (isEnabled) "${count}개 저장" else "항목 선택", 12f, 15f, full - 96, color)
             }
         }
         canvas.restore()

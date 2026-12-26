@@ -26,7 +26,7 @@ class TestDownloads : ContentProvider() {
     override fun onCreate() = true
     override fun getType(uri: Uri) = "video/mp4"
     override fun insert(uri: Uri, values: ContentValues?): Uri {
-        assertEquals("Download/dlTwi", values?.getAsString(MediaColumns.RELATIVE_PATH))
+        assertEquals("Download/LumiTwiTake", values?.getAsString(MediaColumns.RELATIVE_PATH))
         assertEquals(1, values?.getAsInteger(MediaColumns.IS_PENDING))
         calls.add("pending")
         return Uri.withAppendedPath(uri, (next++).toString())
@@ -66,10 +66,10 @@ class LibraryTest {
             assertTrue(library.hasFile("11", 1))
             assertFalse(library.hasFile("11", 2))
             assertFalse(library.hasFile("1", 1))
-            assertEquals("Download/dlTwi/abc_x", Folders.AUTHOR.path("abc_x_10_1", FileType.MP4))
-            assertEquals("Download/dlTwi/Photos", Folders.TYPE.path("abc_x_10_1", FileType.JPG))
-            assertTrue(Folders.DATE.path("abc_x_10_1", FileType.JPG).startsWith("Download/dlTwi/abc_x/"))
-            assertEquals("Download/dlTwi/X", Folders.AUTHOR.path("../_10_1", FileType.JPG))
+            assertEquals("Download/LumiTwiTake/abc_x", Folders.AUTHOR.path("abc_x_10_1", FileType.MP4))
+            assertEquals("Download/LumiTwiTake/Photos", Folders.TYPE.path("abc_x_10_1", FileType.JPG))
+            assertTrue(Folders.DATE.path("abc_x_10_1", FileType.JPG).startsWith("Download/LumiTwiTake/abc_x/"))
+            assertEquals("Download/LumiTwiTake/X", Folders.AUTHOR.path("../_10_1", FileType.JPG))
         }
     }
 

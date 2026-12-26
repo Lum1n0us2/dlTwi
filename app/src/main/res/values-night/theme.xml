@@ -1,16 +1,30 @@
 <resources>
-    <color name="page">#101917</color>
-    <color name="surface">#192623</color>
-    <color name="ink">#F3F6F2</color>
-    <color name="muted">#B1C4BE</color>
-    <color name="accent">#80E2CD</color>
-    <color name="on_accent">#0A312B</color>
-    <color name="soft">#1C4139</color>
-    <color name="line">#324640</color>
-    <color name="edge">#869B94</color>
-    <color name="danger">#FFABB0</color>
+    <color name="page">#09090B</color>
+    <color name="surface">#121215</color>
+    <color name="elevated">#1C1C20</color>
+    <color name="pressed">#27272A</color>
+    <color name="ink">#FAFAFA</color>
+    <color name="muted">#A1A1AA</color>
+    <color name="placeholder">#71717A</color>
+    <color name="line">#27272A</color>
+    <color name="accent">#6366F1</color>
+    <color name="accent_pressed">#818CF8</color>
+    <color name="soft">#296366F1</color>
+    <color name="on_accent">#FFFFFF</color>
+    <color name="success">#34D399</color>
+    <color name="warning">#FBBF24</color>
+    <color name="danger">#F87171</color>
+    <color name="alert_text">#F87171</color>
+    <color name="edge">#71717A</color>
+    <color name="active_text">#A5B4FC</color>
+    <color name="brand">#005950</color>
     <bool name="light">false</bool>
     <style name="Dialog" parent="@android:style/Theme.Material.Dialog.Alert">
-        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:colorAccent">@color/active_text</item>
+        <item name="android:windowElevation">0dp</item>
+        <item name="android:colorBackground">@color/elevated</item>
+        <item name="android:textColorPrimary">@color/ink</item>
+        <item name="android:textColorSecondary">@color/muted</item>
+        <item name="android:windowBackground">@drawable/dialog_panel</item>
     </style>
 </resources>

@@ -3,6 +3,11 @@ package io.github.lum1n0us2.dltwi
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Typeface
+import android.app.AlertDialog
+import android.view.MotionEvent
+import android.widget.FrameLayout
+import android.view.WindowInsets
+import android.os.Build
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.view.Gravity
@@ -31,17 +36,17 @@ fun Context.box(radius: Int, fill: Int, border: Int? = null, thickness: Int = 1)
     GradientDrawable().also {
         it.cornerRadius = dp(radius).toFloat()
         it.setColor(getColor(fill))
-        if (border != null) it.setStroke(dp(thickness), getColor(border))
+        if (border != null) it.setStroke(if (thickness == 1) 1 else dp(thickness), getColor(border))
     }
 
 fun Context.states(primary: Boolean = false, surface: Int = R.color.page) = StateListDrawable().apply {
     val fill = if (primary) R.color.accent else surface
-    addState(intArrayOf(-android.R.attr.state_enabled), box(14, R.color.line))
-    addState(intArrayOf(android.R.attr.state_pressed), box(14, if (primary) R.color.ink else R.color.line))
+    addState(intArrayOf(-android.R.attr.state_enabled), box(12, R.color.line))
+    addState(intArrayOf(android.R.attr.state_pressed), box(12, if (primary) R.color.accent_pressed else R.color.pressed))
     addState(intArrayOf(android.R.attr.state_focused),
-        box(14, fill, if (primary) R.color.ink else R.color.accent, 3))
-    addState(intArrayOf(android.R.attr.state_hovered), box(14, fill, R.color.accent))
-    addState(intArrayOf(), box(14, fill))
+        box(12, fill, if (primary) R.color.ink else R.color.accent, 3))
+    addState(intArrayOf(android.R.attr.state_hovered), box(12, fill, R.color.accent))
+    addState(intArrayOf(), box(12, fill))
 }
 
 fun Context.label(copy: String, size: Int, color: Int = R.color.ink, bold: Boolean = false) =
@@ -49,25 +54,44 @@ fun Context.label(copy: String, size: Int, color: Int = R.color.ink, bold: Boole
         text = copy
         textSize = size.toFloat()
         setTextColor(getColor(color))
-        if (bold) typeface = Typeface.DEFAULT_BOLD
-        letterSpacing = -.01f
-        setLineSpacing(dp(2).toFloat(), 1f)
+        fontFeatureSettings = "tnum"
+        typeface = Typeface.create(Typeface.DEFAULT, when {
+            size >= 26 -> 700
+            bold -> 600
+            size <= 11 -> 500
+            else -> 400
+        }, false)
+        letterSpacing = when {
+            size >= 26 -> -.4f / size
+            size >= 17 -> -.2f / size
+            else -> 0f
+        }
+        val heightSp = when {
+            size >= 26 -> 34
+            size >= 17 -> 22
+            size == 15 && bold -> 20
+            size >= 15 -> 22
+            size >= 13 -> 18
+            else -> 14
+        }
+        setLineHeight((textSize * heightSp / size).roundToInt())
     }
 
 fun Context.action(copy: String, primary: Boolean = false, click: () -> Unit) =
     Button(this).apply {
         text = copy
         isAllCaps = false
-        textSize = if (primary) 17f else 14f
-        typeface = Typeface.DEFAULT_BOLD
-        minWidth = dp(48)
+        textSize = if (primary) 15f else 14f
+        fontFeatureSettings = "tnum"
+        typeface = Typeface.create(Typeface.DEFAULT, 600, false)
+        minWidth = dp(44)
         minimumWidth = minWidth
-        minHeight = dp(if (primary) 56 else 48)
+        minHeight = dp(if (primary) 48 else 44)
         minimumHeight = minHeight
         stateListAnimator = null
         background = states(primary)
         setPadding(dp(10), dp(8), dp(10), dp(8))
-        setTextColor(getColor(if (primary) R.color.on_accent else R.color.accent))
+        setTextColor(getColor(if (primary) R.color.on_accent else R.color.active_text))
         setOnClickListener { click() }
     }
 
@@ -90,5 +114,73 @@ fun <T : View> LinearLayout.put(
 
 fun LinearLayout.rule(top: Int = 0) {
     put(View(context).apply { setBackgroundColor(context.getColor(R.color.line)) },
-        top, height = context.dp(1))
+        top, height = 1)
+}
+
+fun Context.secondary(copy: String, click: () -> Unit) = action(copy, click = click).apply {
+    minHeight = dp(48)
+    minimumHeight = minHeight
+    setTextColor(getColor(R.color.ink))
+    background = StateListDrawable().apply {
+        addState(intArrayOf(android.R.attr.state_pressed), box(12, R.color.pressed, R.color.line))
+        addState(intArrayOf(android.R.attr.state_focused), box(12, R.color.elevated, R.color.accent, 2))
+        addState(intArrayOf(), box(12, R.color.elevated, R.color.line))
+    }
+}
+
+fun View.safeArea(ime: Boolean = false) {
+    if (Build.VERSION.SDK_INT < 30) return
+    val window = (context as android.app.Activity).window
+    if (Build.VERSION.SDK_INT < 35) window.setDecorFitsSystemWindows(false)
+    setOnApplyWindowInsetsListener { v, insets ->
+        val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or
+            (if (ime) WindowInsets.Type.ime() else 0))
+        v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+        insets
+    }
+}
+
+fun AlertDialog.Builder.sheet(title: String): AlertDialog {
+    val body = context.column()
+    val handle = body.put(FrameLayout(context), height = context.dp(44))
+    handle.addView(View(context).apply { background = context.box(2, R.color.line) },
+        FrameLayout.LayoutParams(context.dp(36), context.dp(4), Gravity.CENTER))
+    body.put(context.label(title, 17, bold = true).apply {
+        isAccessibilityHeading = true
+        setPadding(context.dp(20), 0, context.dp(20), context.dp(12))
+    })
+    body.rule()
+    val dialog = setCustomTitle(body).create()
+    val w = requireNotNull(dialog.window)
+    val radius = context.dp(20).toFloat()
+    w.setBackgroundDrawable(GradientDrawable().apply {
+        setColor(context.getColor(R.color.elevated))
+        cornerRadii = floatArrayOf(radius, radius, radius, radius, 0f, 0f, 0f, 0f)
+    })
+    w.setGravity(Gravity.BOTTOM)
+    w.setLayout(MATCH_PARENT, WRAP_CONTENT)
+    var down = 0f
+    handle.contentDescription = "닫기"
+    handle.setOnClickListener { dialog.dismiss() }
+    handle.setOnTouchListener { view, event ->
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> down = event.rawY
+            MotionEvent.ACTION_MOVE -> w.decorView.translationY = maxOf(0f, event.rawY - down)
+            MotionEvent.ACTION_UP -> {
+                if (event.rawY - down > context.dp(60)) dialog.dismiss()
+                else if (kotlin.math.abs(event.rawY - down) < context.dp(4)) view.performClick()
+                else w.decorView.animate().translationY(0f).setDuration(150).start()
+            }
+            MotionEvent.ACTION_CANCEL -> w.decorView.translationY = 0f
+        }
+        true
+    }
+    dialog.show()
+    dialog.listView?.apply {
+        setPadding(0, 0, 0, context.dp(16))
+        divider = android.graphics.drawable.ColorDrawable(context.getColor(R.color.line))
+        dividerHeight = 1
+        clipToPadding = false
+    }
+    return dialog
 }

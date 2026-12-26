@@ -24,7 +24,7 @@ enum class Folders(val title: String) {
     fun path(name: String, type: FileType): String {
         val user = name.removeSuffix("_cover").substringBeforeLast('_').substringBeforeLast('_')
             .takeIf { it.matches(Regex("[A-Za-z0-9_]{1,15}")) } ?: "X"
-        return Environment.DIRECTORY_DOWNLOADS + "/dlTwi" + when (this) {
+        return Environment.DIRECTORY_DOWNLOADS + "/LumiTwiTake" + when (this) {
             FLAT -> ""
             TYPE -> if (type == FileType.MP4) "/Videos" else "/Photos"
             AUTHOR -> "/" + user

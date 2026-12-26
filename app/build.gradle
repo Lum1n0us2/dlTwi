@@ -7,7 +7,7 @@ android {
     namespace 'io.github.lum1n0us2.dltwi'
     compileSdk 35
     defaultConfig {
-        applicationId 'io.github.lum1n0us2.dltwi'
+        applicationId 'io.github.lum1n0us2.lumitwitake'
         minSdk 29
         targetSdk 35
         versionCode 6
