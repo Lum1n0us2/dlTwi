@@ -42,21 +42,6 @@ jobs:
           print("Android tests:", count, "in", len(suites), "suites")
           assert count > 0
           PY
-      - name: Test public X video and shared mixed post
-        if: github.ref == 'refs/heads/release/2.0.0' && github.event.head_commit.message == 'Fit frequent account rows on compact screens'
-        run: |
-          bash gradlew --no-daemon --continue -Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2 -Ddltwi.smoke="$RUNNER_TEMP/smoke.mp4" -Ddltwi.mixed="$RUNNER_TEMP/mixed" testDebugUnitTest --tests '*.TransferTest.optionalPublicPostSmokeTest' --tests '*.ScreenTest.optionalSharedMixedMediaThroughSaveService'
-          wc -c "$RUNNER_TEMP/smoke.mp4" "$RUNNER_TEMP/mixed/"*
-          file "$RUNNER_TEMP/smoke.mp4" "$RUNNER_TEMP/mixed/"*
-      - name: Review test fixture renders
-        if: always() && github.ref == 'refs/heads/release/2.0.0'
-        run: |
-          for name in empty recent recent-grid recent-dark choice all-rows movies; do
-            file="$RUNNER_TEMP/screens/$name.png"
-            if test -f "$file"; then
-              base64 -w 6000 "$file" | sed "s/^/RENDER-$name /"
-            fi
-          done
       - name: Show test failures
         if: failure()
         run: |
@@ -93,6 +78,7 @@ jobs:
           "$tools/aapt" dump badging app-release-unsigned.apk > manifest.txt
           grep -F "package: name='io.github.lum1n0us2.lumitwitake' versionCode='6' versionName='2.0.0'" manifest.txt
           grep -F "application-label:'LumiTwiTake'" manifest.txt
+          grep -F "launchable-activity: name=" manifest.txt
           "$tools/zipalign" -c 4 app-release-unsigned.apk
       - name: Sign in an isolated runner
         env:
@@ -114,6 +100,7 @@ jobs:
         run: |
           apksigner verify --verbose --print-certs LumiTwiTake-2.0.0.apk > verification.txt
           grep -E 'Verified using|certificate SHA-256 digest' verification.txt
+          grep -Fq 'certificate SHA-256 digest: 62a23f6bc82f56db8a41540d1710ccb39791a49be426c69fe3db61ba7c9485ce' verification.txt
           sha256sum LumiTwiTake-2.0.0.apk > SHA256SUMS.txt
           sha256sum --check SHA256SUMS.txt
           cat SHA256SUMS.txt
@@ -125,3 +112,68 @@ jobs:
             SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
+
+  device:
+    if: github.ref == 'refs/heads/release/2.0.0'
+    needs: sign
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: LumiTwiTake-2.0.0
+      - name: Run the signed release in a clean Android emulator
+        run: |
+          set -eu
+          sha256sum --check SHA256SUMS.txt
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          if [ ! -w /dev/kvm ]; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
+          sdkmanager --install 'emulator' 'system-images;android-35;google_apis;x86_64' >/dev/null
+          echo no | avdmanager create avd -n lumi -k 'system-images;android-35;google_apis;x86_64' --device pixel_4
+          emulator -avd lumi -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none -camera-front none > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          trap 'adb emu kill || true' EXIT
+          if ! timeout 230 bash -c 'adb wait-for-device; until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done'; then tail -40 "$RUNNER_TEMP/emulator.log"; exit 1; fi
+          adb shell input keyevent 82
+          adb install LumiTwiTake-2.0.0.apk
+          adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER io.github.lum1n0us2.lumitwitake
+          python3 - <<'PY'
+          import re, subprocess as sp, time, xml.etree.ElementTree as ET
+          pkg='io.github.lum1n0us2.lumitwitake'
+          def adb(*args):
+              return sp.check_output(['adb', 'shell', *args], text=True, timeout=25).strip()
+          def wait(label, tap=False, retries=8):
+              for _ in range(retries):
+                  time.sleep(1)
+                  try:
+                      adb('uiautomator','dump','/sdcard/view.xml')
+                      tree=ET.fromstring(adb('cat','/sdcard/view.xml'))
+                  except (sp.CalledProcessError, ET.ParseError):
+                      continue
+                  for node in tree.iter('node'):
+                      if node.get('package') != pkg: continue
+                      if label in (node.get('text'), node.get('content-desc')):
+                          print('Verified screen element',label,flush=True)
+                          if tap:
+                              l,t,r,b=map(int,re.findall('[0-9]+',node.get('bounds')))
+                              adb('input','tap',str((l+r)//2),str((b+t)//2))
+                          return
+              print(adb('logcat','-b','crash','-d')[-1800:])
+              raise RuntimeError(label)
+          wait('미디어 찾기')
+          adb('am','start','-W','-a','android.intent.action.SEND','-t','text/plain','--es','android.intent.extra.TEXT','https://x.com/oshtru/status/1577855540407197696',pkg)
+          wait('2개 저장', True, 15)
+          for _ in range(45):
+              time.sleep(1)
+              saved=adb('ls -l /sdcard/Download/LumiTwiTake 2>/dev/null || true')
+              if '.jpg' in saved and '.mp4' in saved: break
+          print('Files in Download/LumiTwiTake',saved)
+          assert '.jpg' in saved and '.mp4' in saved
+          wait('보관함',True)
+          wait('다운로드 기록')
+          wait('동영상',True)
+          wait('1개')
+          wait('홈',True)
+          wait('X 계정',True)
+          wait('로그아웃')
+          print('Verified signed Android 15 install, launch, share, save, library and account screen')
+          PY
