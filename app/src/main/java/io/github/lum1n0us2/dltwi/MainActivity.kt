@@ -769,15 +769,26 @@ class MainActivity : ThemedActivity() {
             runOnUiThread {
                 if (isDestroyed || frequent.parent == null || users.isEmpty()) return@runOnUiThread
                 frequent.put(label("자주 저장한 계정", 15, bold = true).apply { isAccessibilityHeading = true })
-                val scroll = frequent.put(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }, top = 4)
-                val names = row()
-                scroll.addView(names)
-                for (user in users) {
-                    val button = action("@$user") {
+                for ((user, count) in users) {
+                    val entry = frequent.put(row(), top = 4)
+                    entry.background = states()
+                    entry.minimumHeight = dp(48)
+                    entry.isFocusable = true
+                    entry.contentDescription = "@$user 저장 기록 ${count}개 보기"
+                    entry.put(label("@$user", 15).apply {
+                        maxLines = 1
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                    }, width = 0, weight = 1f)
+                    entry.put(label("${count}개", 13, R.color.muted), width = WRAP_CONTENT, left = 8)
+                    entry.put(ImageView(this).apply {
+                        setImageResource(R.drawable.gallery_arrow)
+                        setColorFilter(getColor(R.color.muted))
+                    }, width = dp(20), height = dp(20), left = 8)
+                    entry.setOnClickListener {
+                        cancelQuick()
                         startActivityForResult(Intent(this, GalleryActivity::class.java).putExtra("author", user), GALLERY)
                     }
-                    button.contentDescription = "@$user 저장 기록 보기"
-                    names.put(button, width = WRAP_CONTENT)
+                    frequent.rule()
                 }
             }
         }

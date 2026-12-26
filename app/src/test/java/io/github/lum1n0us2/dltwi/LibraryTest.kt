@@ -62,7 +62,7 @@ class LibraryTest {
                 library.record(Saved("${author}_${i + 10}_1.mp4",
                     Uri.parse("content://media/external/downloads/$i"), "video/mp4", 42, i.toLong()))
             }
-            assertEquals(listOf("abc_x", "aa"), library.frequentAuthors())
+            assertEquals(listOf("abc_x" to 3, "aa" to 1), library.frequentAuthors())
             assertTrue(library.hasFile("11", 1))
             assertFalse(library.hasFile("11", 2))
             assertFalse(library.hasFile("1", 1))

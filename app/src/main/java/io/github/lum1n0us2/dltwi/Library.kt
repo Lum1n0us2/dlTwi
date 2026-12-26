@@ -58,8 +58,8 @@ class Library(private val context: Context) : SQLiteOpenHelper(context, "history
             arrayOf(tail)).use { it.moveToFirst() }
     }
 
-    fun frequentAuthors(): List<String> = recent(256).mapNotNull { it.author }
-        .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(8).map { it.key }
+    fun frequentAuthors(): List<Pair<String, Int>> = recent(256).mapNotNull { it.author }
+        .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(8).map { it.key to it.value }
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE saved (

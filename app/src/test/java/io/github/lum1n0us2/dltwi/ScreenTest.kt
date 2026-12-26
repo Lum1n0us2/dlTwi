@@ -398,6 +398,7 @@ class ScreenTest {
         icon("격자 보기")
         main.idle()
         waitForPhotos()
+        awaitView { views().any { it.contentDescription == "@example 저장 기록 8개 보기" } }
         draw("recent-grid")
         val tiles = views().filterIsInstance<GalleryTile>()
         assertEquals(9, tiles.size)
