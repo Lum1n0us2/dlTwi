@@ -48,7 +48,11 @@ jobs:
           adb shell settings put global animator_duration_scale 0
           adb shell input keyevent 82
           adb install LumiTwiTake-2.0.0.apk
-          adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER io.github.lum1n0us2.lumitwitake
+          pkg=io.github.lum1n0us2.lumitwitake
+          adb shell pm path "$pkg"
+          adb shell cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$pkg"
+          adb shell cmd package query-activities --brief -a android.intent.action.SEND -t text/plain -p "$pkg"
+          adb shell am start -W -n "$pkg/io.github.lum1n0us2.dltwi.MainActivity" -a android.intent.action.MAIN -c android.intent.category.LAUNCHER
           python3 - <<'PY'
           import re, subprocess as sp, time, xml.etree.ElementTree as ET
           pkg='io.github.lum1n0us2.lumitwitake'
