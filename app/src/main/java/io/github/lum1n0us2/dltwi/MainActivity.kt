@@ -19,7 +19,6 @@ import android.view.ViewOutlineProvider
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
-import android.webkit.WebView
 import android.widget.*
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -408,11 +407,12 @@ class MainActivity : ThemedActivity() {
             failed("조회가 중단됐어요. 다시 찾기를 눌러 주세요.")
             return
         }
-        val web = runCatching { WebView(this) }.getOrElse {
+        val session = runCatching { XProfiles.open(this) }.getOrElse {
             failed("Android 시스템 WebView를 업데이트한 뒤 다시 시도해 주세요.")
             return
         }
         message("내 X 계정으로 게시물을 확인하고 있어요.")
+        val web = session.web
         web.isFocusable = false
         web.isFocusableInTouchMode = false
         web.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -421,7 +421,7 @@ class MainActivity : ThemedActivity() {
         web.setOnTouchListener { _, _ -> true }
         host.addView(web, 0)
         val own = request
-        reader = XReader(web, id, url, {}, blocked = { reason ->
+        reader = XReader(session, id, url, {}, blocked = { reason ->
             page.post { if (own == request) failed(reason) }
         }) { media ->
             page.post {
@@ -471,6 +471,8 @@ class MainActivity : ThemedActivity() {
             return
         }
         if (requestCode == XWebActivity.ACCOUNT) {
+            // Discard media resolved under the previous login, including after a switch on x.com.
+            if (screen.post != null) resetResults()
             if (resultCode == XWebActivity.CLEARED) {
                 resetResults()
                 Toast.makeText(this, "이 앱에서 X 로그인 정보를 지웠어요.", Toast.LENGTH_SHORT).show()
@@ -772,7 +774,7 @@ class MainActivity : ThemedActivity() {
                 scroll.addView(names)
                 for (user in users) {
                     val button = action("@$user") {
-                        startActivity(Intent(this, GalleryActivity::class.java).putExtra("author", user))
+                        startActivityForResult(Intent(this, GalleryActivity::class.java).putExtra("author", user), GALLERY)
                     }
                     button.contentDescription = "@$user 저장 기록 보기"
                     names.put(button, width = WRAP_CONTENT)

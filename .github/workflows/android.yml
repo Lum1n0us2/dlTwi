@@ -32,6 +32,22 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/screens"
           bash gradlew --no-daemon --continue -Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2 -Ddltwi.shots="$RUNNER_TEMP/screens" testDebugUnitTest assembleRelease
+      - name: Count Android tests
+        run: |
+          python3 - <<'PY'
+          import glob
+          from xml.etree import ElementTree as ET
+          suites = [ET.parse(f).getroot() for f in glob.glob('app/build/test-results/testDebugUnitTest/*.xml')]
+          count = sum(int(s.get('tests', 0)) for s in suites)
+          print("Android tests:", count, "in", len(suites), "suites")
+          assert count > 0
+          PY
+      - name: Test public X video and shared mixed post
+        if: github.ref == 'refs/heads/release/2.0.0' && github.event.head_commit.message == 'Verify X profiles and public media'
+        run: |
+          bash gradlew --no-daemon --continue -Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2 -Ddltwi.smoke="$RUNNER_TEMP/smoke.mp4" -Ddltwi.mixed="$RUNNER_TEMP/mixed" testDebugUnitTest --tests '*.TransferTest.optionalPublicPostSmokeTest' --tests '*.ScreenTest.optionalSharedMixedMediaThroughSaveService'
+          wc -c "$RUNNER_TEMP/smoke.mp4" "$RUNNER_TEMP/mixed/"*
+          file "$RUNNER_TEMP/smoke.mp4" "$RUNNER_TEMP/mixed/"*
       - name: Review test fixture renders
         if: always() && github.ref == 'refs/heads/release/2.0.0'
         run: |

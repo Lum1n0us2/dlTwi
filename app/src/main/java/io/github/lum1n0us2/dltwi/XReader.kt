@@ -2,7 +2,6 @@ package io.github.lum1n0us2.dltwi
 
 import android.app.AlertDialog
 import android.view.ViewGroup
-import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceError
 import android.webkit.WebSettings
@@ -12,9 +11,9 @@ import org.json.JSONObject
 import java.net.URI
 import java.util.concurrent.Executors
 
-/** One WebView profile, with a bounded read of just the requested status. */
+/** A bounded read of just the requested status in the selected WebView profile. */
 internal class XReader(
-    val browser: WebView,
+    val session: XProfiles.Session,
     val id: String,
     val selectedUrl: String,
     private val notice: (String) -> Unit,
@@ -24,6 +23,7 @@ internal class XReader(
     companion object {
         private val cookieWrites = Executors.newSingleThreadExecutor()
     }
+    val browser get() = session.web
     private val managing get() = id.isEmpty()
     private var disposed = false
     private val videos = linkedSetOf<String>()
@@ -39,7 +39,7 @@ internal class XReader(
     private fun persist() {
         if (clearing) return
         // WebView owns its persistent cookies. Do not read or duplicate their values.
-        val cookies = CookieManager.getInstance()
+        val cookies = session.cookies
         cookieWrites.execute { cookies.flush() }
     }
 
@@ -55,7 +55,7 @@ internal class XReader(
             mediaPlaybackRequiresUserGesture = true
             cacheMode = WebSettings.LOAD_NO_CACHE
         }
-        CookieManager.getInstance().apply {
+        session.cookies.apply {
             setAcceptCookie(true)
             setAcceptThirdPartyCookies(browser, false)
         }

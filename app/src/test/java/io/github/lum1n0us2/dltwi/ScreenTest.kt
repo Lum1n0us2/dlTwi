@@ -168,6 +168,19 @@ class ScreenTest {
         web.pause().stop().destroy()
     }
 
+    @Test fun profileChoiceNeverFallsBackToAnotherLogin() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        assertEquals(0, XProfiles.selected(context))
+        assertThrows(IllegalArgumentException::class.java) { XProfiles.select(context, -1) }
+        assertThrows(IllegalArgumentException::class.java) { XProfiles.select(context, 3) }
+        if (!XProfiles.supported()) {
+            context.getSharedPreferences("options", 0).edit().putInt("xProfile", 2).apply()
+            assertThrows(IllegalArgumentException::class.java) { XProfiles.open(context) }
+            XProfiles.select(context, 0)
+            assertEquals(0, XProfiles.selected(context))
+        }
+    }
+
     @Test fun automaticScanRequiresStableVisibleMedia() {
         val start = Intent().putExtra("id", "42")
         val web = Robolectric.buildActivity(XWebActivity::class.java, start).setup()

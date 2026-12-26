@@ -7,9 +7,6 @@ import android.os.Bundle
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowManager
-import android.webkit.CookieManager
-import android.webkit.WebStorage
-import android.webkit.WebView
 import android.widget.TextView
 import android.widget.Toast
 
@@ -42,15 +39,41 @@ class XWebActivity : ThemedActivity() {
                 insets
             }
         }
+        val slot = XProfiles.selected(this)
+        val multiple = XProfiles.supported()
+        if (managing && slot != 0 && !multiple) {
+            AlertDialog.Builder(this).setTitle("이 WebView는 계정 전환을 지원하지 않아요")
+                .setMessage("WebView를 업데이트하거나 계정 1을 선택하세요. 다른 계정 정보는 남아요.")
+                .setPositiveButton("계정 1 사용") { _, _ -> XProfiles.select(this, 0); recreate() }
+                .setNegativeButton("닫기") { _, _ -> finish() }
+                .setOnCancelListener { finish() }.show()
+            return
+        }
         val bar = root.put(row())
         bar.put(action("닫기") { finish() }, width = ViewGroup.LayoutParams.WRAP_CONTENT)
         bar.put(label("x.com", 16, bold = true), width = 0, weight = 1f, left = 4)
         bar.put(action("로그인") { reader.login() }, width = ViewGroup.LayoutParams.WRAP_CONTENT)
         if (managing) bar.put(action("로그아웃") { clearLogin() }, width = ViewGroup.LayoutParams.WRAP_CONTENT)
-        val web = runCatching { WebView(this) }.getOrElse {
+        if (managing && multiple) {
+            val switcher = root.put(row()).apply { setPadding(dp(12), 0, dp(12), 0) }
+            switcher.put(label("사용할 X 계정", 14, R.color.muted), width = 0, weight = 1f)
+            switcher.put(action(XProfiles.labels[slot] + "  ▾") {
+                AlertDialog.Builder(this).setTitle("X 계정 선택")
+                    .setSingleChoiceItems(XProfiles.labels, slot) { dialog, next ->
+                        dialog.dismiss()
+                        if (next != slot && !reader.clearing) {
+                            XProfiles.select(this, next)
+                            reader.loginInProgress = false
+                            recreate()
+                        }
+                    }.setNegativeButton("취소", null).show()
+            }, width = ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        val session = runCatching { XProfiles.open(this) }.getOrElse {
             Toast.makeText(this, "Android 시스템 WebView를 업데이트해 주세요.", Toast.LENGTH_LONG).show()
             return finish()
         }
+        val web = session.web
         root.put(web, height = 0, weight = 1f)
         val controls = root.put(column()).apply { setPadding(dp(16), dp(8), dp(16), dp(10)) }
         hint = controls.put(label(if (managing) "같은 계정을 계속 사용해요. 로그인한 뒤 닫기를 누르세요."
@@ -63,7 +86,7 @@ class XWebActivity : ThemedActivity() {
         }
         setContentView(root)
 
-        reader = XReader(web, id, selectedUrl, { hint.text = it }) { result ->
+        reader = XReader(session, id, selectedUrl, { hint.text = it }) { result ->
             setResult(RESULT_OK, Intent().putExtra("media", result))
             finish()
         }
@@ -77,17 +100,19 @@ class XWebActivity : ThemedActivity() {
     }
 
     private fun clearLogin() {
-        AlertDialog.Builder(this).setTitle("이 앱의 X 로그인 기록을 지울까요?")
-            .setMessage("LumiTwiTake의 웹 로그인 정보와 캐시를 삭제해요. 다운로드 기록과 파일은 남아요.")
+        val name = XProfiles.labels[XProfiles.selected(this)]
+        AlertDialog.Builder(this).setTitle("$name 로그인 정보를 지울까요?")
+            .setMessage("선택한 계정의 웹 로그인 정보와 캐시를 삭제해요. 다운로드 기록과 파일은 남아요.")
             .setNeutralButton("취소", null).setPositiveButton("지우기") { _, _ ->
                 reader.clearing = true
                 reader.pause()
                 browser.stopLoading()
                 browser.clearCache(true)
                 browser.clearHistory()
-                WebStorage.getInstance().deleteAllData()
-                CookieManager.getInstance().removeAllCookies {
-                    CookieManager.getInstance().flush()
+                reader.session.storage.deleteAllData()
+                val cookies = reader.session.cookies
+                cookies.removeAllCookies {
+                    cookies.flush()
                     setResult(CLEARED)
                     finish()
                 }
