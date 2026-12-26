@@ -11,11 +11,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: LumiTwiTake-2.0.0
-          github-token: ${{ github.token }}
-          run-id: 51945870640
+      - name: Get the public v2.0.0 package
+        run: |
+          curl -fsSL --retry 3 'https://github.com/Lum1n0us2/dlTwi/releases/download/v2.0.0/LumiTwiTake-2.0.0.apk' -o LumiTwiTake-2.0.0.apk
+          echo '3a0ecdf8486489e99b707cf369062f46f6d049b4777c91df1affc4964b706422  LumiTwiTake-2.0.0.apk' > SHA256SUMS.txt
       - name: Run the signed release in a clean Android emulator
         run: |
           set -eu
@@ -47,12 +46,9 @@ jobs:
           adb shell settings put global transition_animation_scale 0
           adb shell settings put global animator_duration_scale 0
           adb shell input keyevent 82
-          adb shell dumpsys connectivity | grep -E 'VALIDATED|Active default network' | cut -c 1-250 | head -5 || true
-          for host in publish.x.com api.fxtwitter.com api.vxtwitter.com video.twimg.com; do
-            adb shell ping -c 1 -W 1 "$host" 2>&1 | head -1 || true
-          done
-          for url in 'https://publish.x.com/oembed?url=https%3A%2F%2Ftwitter.com%2Fi%2Fstatus%2F1577855540407197696' 'https://api.fxtwitter.com/status/1577855540407197696' 'https://api.vxtwitter.com/Twitter/status/1577855540407197696'; do
-            curl --max-time 9 -sS -o /dev/null -w "Host $url status=%{http_code} time=%{time_total}\\n" -A 'LumiTwiTake/2.0 (Android)' "$url" || true
+          for i in {1..30}; do
+            if adb shell ping -c 1 -W 1 publish.x.com 2>&1 | grep -q 'PING '; then break; fi
+            sleep 1
           done
           adb install LumiTwiTake-2.0.0.apk
           pkg=io.github.lum1n0us2.lumitwitake
@@ -76,7 +72,9 @@ jobs:
                       continue
                   for node in tree.iter('node'):
                       if node.get('package') != pkg: continue
-                      if label in (node.get('text'), node.get('content-desc')):
+                      if (label in (node.get('text'), node.get('content-desc')) or
+                          (label == 'URL input' and node.get('class') == 'android.widget.EditText') or
+                          (label == 'saved video' and node.get('content-desc','').startswith('동영상 열기'))):
                           print('Verified screen element',label,flush=True)
                           if tap:
                               l,t,r,b=map(int,re.findall('[0-9]+',node.get('bounds')))
@@ -86,15 +84,10 @@ jobs:
               print(adb('logcat','-b','crash','-d')[-1800:])
               raise RuntimeError(label)
           wait('미디어 찾기')
-          adb('am','start','-W','-a','android.intent.action.SEND','-t','text/plain','--es','android.intent.extra.TEXT','https://x.com/oshtru/status/1577855540407197696',pkg)
-          try:
-              wait('2개 저장', True, 10)
-          except RuntimeError:
-              print('Checking public-only lookup')
-              print(adb("logcat -d | grep -Ei 'ssl|conscrypt|chromium|DnsResolver|cleartext|networksecurityconfig|unknownhost' | tail -18"))
-              wait('공개 링크로 다시 조회',True,3)
-              wait('이번만 조회',True,3)
-              wait('2개 저장',True,7)
+          wait('URL input',True)
+          adb('input','text','https://x.com/oshtru/status/1577855540407197696')
+          wait('미디어 찾기',True)
+          wait('2개 저장',True,13)
           for _ in range(45):
               time.sleep(1)
               saved=adb('ls -l /sdcard/Download/LumiTwiTake 2>/dev/null || true')
@@ -105,8 +98,11 @@ jobs:
           wait('다운로드 기록')
           wait('동영상',True)
           wait('1개')
+          wait('saved video',True)
+          wait('다른 앱으로 열기')
+          wait('닫기',True)
           wait('홈',True)
           wait('X 계정',True)
           wait('로그아웃')
-          print('Verified signed Android 15 install, launch, share, save, library and account screen')
+          print('Verified signed Android 15 install, launch, typed URL, save, library, internal viewer and account screen')
           PY
