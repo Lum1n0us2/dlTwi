@@ -78,7 +78,7 @@ class XWebActivity : ThemedActivity() {
 
     private fun clearLogin() {
         AlertDialog.Builder(this).setTitle("이 앱의 X 로그인 기록을 지울까요?")
-            .setMessage("dlTwi의 웹 로그인 정보와 캐시를 삭제해요. 다운로드 기록과 파일은 남아요.")
+            .setMessage("LumiTwiTake의 웹 로그인 정보와 캐시를 삭제해요. 다운로드 기록과 파일은 남아요.")
             .setNeutralButton("취소", null).setPositiveButton("지우기") { _, _ ->
                 reader.clearing = true
                 reader.pause()

@@ -54,7 +54,7 @@ object Network {
                 instanceFollowRedirects = false
                 useCaches = false
                 setRequestProperty("Accept-Encoding", "identity")
-                setRequestProperty("User-Agent", "dlTwi/1.4 (Android)")
+                setRequestProperty("User-Agent", "LumiTwiTake/2.0 (Android)")
             }
             if (connection.responseCode != 200) throw IOException("HTTP " + connection.responseCode)
             return connection.inputStream.buffered().use { block(it, connection.contentLengthLong) }

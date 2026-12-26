@@ -155,11 +155,16 @@ private fun Activity.launchMedia(intent: Intent) {
 }
 
 fun Activity.openFile(file: Saved) {
+    launchMedia(Intent(this, ViewerActivity::class.java).setAction(Intent.ACTION_VIEW)
+        .setDataAndType(file.uri, file.mime).putExtra("fileName", file.name))
+}
+
+internal fun Activity.openExternally(file: Saved) {
     launchMedia(Intent(Intent.ACTION_VIEW).setDataAndType(file.uri, file.mime)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
 }
 
-private fun Activity.shareFile(file: Saved) {
+internal fun Activity.shareFile(file: Saved) {
     val send = Intent(Intent.ACTION_SEND).setType(file.mime)
         .putExtra(Intent.EXTRA_STREAM, file.uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     launchMedia(Intent.createChooser(send, "파일 공유"))
@@ -219,6 +224,7 @@ fun Activity.fileOptions(file: Saved, changed: () -> Unit) {
                 }
             }.show()
     }
+    options["다른 앱으로 열기"] = { openExternally(file) }
     val size = Formatter.formatShortFileSize(this, file.size)
     val date = DateFormat.format("yyyy.MM.dd HH:mm", file.time)
     AlertDialog.Builder(this).setTitle("${file.name}\n$size  ·  $date")

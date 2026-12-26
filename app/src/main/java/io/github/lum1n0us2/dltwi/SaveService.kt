@@ -70,7 +70,7 @@ class SaveService : Service() {
             Intent(this, SaveService::class.java).setAction("cancel"), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, "downloads")
             .setSmallIcon(R.drawable.download)
-            .setContentTitle("dlTwi 저장 중 " + p.file)
+            .setContentTitle("LumiTwiTake 저장 중 " + p.file)
             .setContentText(p.label)
             .setProgress(100, (p.fraction * 100).toInt(), p.fraction == 0f)
             .setContentIntent(home)
@@ -93,7 +93,7 @@ class SaveService : Service() {
             NotificationChannel("downloads", "파일 저장", NotificationManager.IMPORTANCE_LOW)
         )
         startForeground(1, notification(Transfers.progress!!))
-        thread(name = "dlTwi-save") {
+        thread(name = "LumiTwiTake-save") {
             val result = save(batch)
             main.post {
                 working = false

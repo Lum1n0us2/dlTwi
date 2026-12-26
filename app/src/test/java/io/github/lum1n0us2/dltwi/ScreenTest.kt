@@ -465,6 +465,7 @@ class ScreenTest {
         val canvas = Bitmap.createBitmap(width, root.height, Bitmap.Config.ARGB_8888)
         root.draw(Canvas(canvas))
         System.getProperty("dltwi.shots")?.let {
+            File(it).mkdirs()
             File(it, "$name.png").outputStream().use { out -> canvas.compress(Bitmap.CompressFormat.PNG, 100, out) }
         }
     }
@@ -475,6 +476,27 @@ class ScreenTest {
             Format("https://video.twimg.com/b.mp4", "640 × 360")), 67),
         Item(2, true, null, listOf(Format("https://pbs.twimg.com/media/x.jpg", "960 × 640")), 0)
     ))
+
+    @Test fun fastSaveCanBeStoppedAndOnlyRunsOnce() {
+        val home = Robolectric.buildActivity(MainActivity::class.java).setup()
+        activity = home.get()
+        activity.resolve = { sample }
+        option("빠른 저장")
+        ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        activity.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("X", clip))
+        click("붙여넣기")
+        awaitView { views().any { it is SaveButton } }
+        click("빠른 저장 취소")
+        main.idleFor(Duration.ofSeconds(4))
+        assertNull(Transfers.batch)
+        click("지우기")
+        click("붙여넣기")
+        awaitView { views().any { it is SaveButton } }
+        main.idleFor(Duration.ofSeconds(4))
+        assertEquals(2, Transfers.batch!!.files.size)
+        Transfers.finish(Outcome("중지", false))
+        home.pause().stop().destroy()
+    }
 
     @Test fun reducedMotion() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()

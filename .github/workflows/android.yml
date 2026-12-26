@@ -30,6 +30,7 @@ jobs:
           NODE_PATH="$RUNNER_TEMP/dom/node_modules" node tests/visible-post.cjs
       - name: Test Android and build release
         run: |
+          mkdir -p "$RUNNER_TEMP/screens"
           bash gradlew --no-daemon --continue -Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2 -Ddltwi.shots="$RUNNER_TEMP/screens" testDebugUnitTest assembleRelease
       - uses: actions/upload-artifact@v4
         if: always()
@@ -41,7 +42,7 @@ jobs:
           retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
-          name: dlTwi-unsigned
+          name: LumiTwiTake-unsigned
           path: app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
           retention-days: 14

@@ -37,6 +37,8 @@ class MainActivity : ThemedActivity() {
     private var job: Future<*>? = null
     private var reader: XReader? = null
     private var foreground = false
+    private var quickId: String? = null
+    private var quickAction: Runnable? = null
     private lateinit var host: FrameLayout
     private lateinit var add: ImageButton
     private lateinit var spinner: ProgressBar
@@ -145,11 +147,13 @@ class MainActivity : ThemedActivity() {
 
     override fun onPause() {
         foreground = false
+        cancelQuick()
         if (reader != null) failed("조회가 중단됐어요. 다시 찾기를 눌러 주세요.")
         super.onPause()
     }
 
     override fun onDestroy() {
+        cancelQuick()
         stopLookup()
         thumbnails.close()
         workers.shutdownNow()
@@ -183,6 +187,7 @@ class MainActivity : ThemedActivity() {
             return
         }
         link.setText(source)
+        if (prefs.getBoolean("quickSave", false)) quickId = Links.id(source)
         lookup()
     }
 
@@ -194,7 +199,10 @@ class MainActivity : ThemedActivity() {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         bar.put(icon, width = dp(26), height = dp(26))
-        bar.put(label("dlTwi", 23, bold = true), width = 0, weight = 1f, left = 5)
+        bar.put(label(getString(R.string.app_name), 17, bold = true).apply {
+            setSingleLine()
+            setAutoSizeTextTypeUniformWithConfiguration(12, 17, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+        }, width = 0, weight = 1f, left = 8)
         toggle = bar.put(action("접기") {
             if (screen.loading) resetResults()
             expand(false)
@@ -270,6 +278,7 @@ class MainActivity : ThemedActivity() {
             }
         }, width = WRAP_CONTENT)
         find = form.put(action("미디어 찾기", true) {
+            cancelQuick()
             if (screen.loading) resetResults() else lookup()
         }, top = 12)
         val feedback = form.put(row())
@@ -283,6 +292,7 @@ class MainActivity : ThemedActivity() {
         save = form.put(SaveButton(this), top = 10, height = dp(80))
         save.visibility = View.GONE
         save.setOnClickListener {
+            cancelQuick()
             when {
                 Transfers.batch != null -> Transfers.cancel()
                 save.isDone() -> lastSaved?.let { openFile(it) }
@@ -295,6 +305,7 @@ class MainActivity : ThemedActivity() {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) {
+                cancelQuick()
                 paste.text = if (s.isNullOrEmpty()) "붙여넣기" else "지우기"
                 resetResults()
             }
@@ -427,6 +438,7 @@ class MainActivity : ThemedActivity() {
     }
 
     private fun failed(reason: String) {
+        cancelQuick()
         resetResults()
         message(reason, true)
         find.text = "다시 찾기"
@@ -517,6 +529,7 @@ class MainActivity : ThemedActivity() {
                 quality.gravity = Gravity.START or Gravity.CENTER_VERTICAL
                 quality.setPadding(0, 0, dp(4), 0)
                 quality.setOnClickListener {
+                    cancelQuick()
                     AlertDialog.Builder(this).setTitle("동영상 화질")
                         .setSingleChoiceItems(labels.toTypedArray(), screen.formats[item.number] ?: 0) { d, i ->
                             screen.formats[item.number] = i
@@ -533,6 +546,7 @@ class MainActivity : ThemedActivity() {
             box.contentDescription = "$title 선택"
             box.isChecked = item.number in screen.selected
             box.setOnCheckedChangeListener { _, checked ->
+                cancelQuick()
                 if (checked) screen.selected.add(item.number) else screen.selected.remove(item.number)
                 selectionLabel()
                 save.idle(choices().size)
@@ -547,6 +561,7 @@ class MainActivity : ThemedActivity() {
             check.contentDescription = "동영상 표지도 저장"
             check.isChecked = screen.covers
             check.setOnCheckedChangeListener { _, value ->
+                cancelQuick()
                 screen.covers = value
                 save.idle(choices().size)
             }
@@ -555,6 +570,27 @@ class MainActivity : ThemedActivity() {
         results.put(label("저장한 파일은 기기 갤러리에도 표시될 수 있어요.", 13, R.color.muted), top = 10)
         save.visibility = View.VISIBLE
         save.idle(choices().size)
+        if (fresh && foreground && quickId == post.id && prefs.getBoolean("quickSave", false)) {
+            val cancel = results.put(action("빠른 저장 취소") { cancelQuick() })
+            cancel.tag = "cancelQuick"
+            message("3초 뒤에 선택한 파일을 저장해요.")
+            quickAction = Runnable {
+                if (foreground && screen.post === post && quickId == post.id && !busy) {
+                    cancelQuick()
+                    startSaving()
+                }
+            }.also { page.postDelayed(it, 3000) }
+        }
+    }
+
+    private fun cancelQuick() {
+        quickId = null
+        quickAction?.let {
+            page.removeCallbacks(it)
+            results.findViewWithTag<View>("cancelQuick")?.let(results::removeView)
+            message("")
+        }
+        quickAction = null
     }
 
     private fun formatLabel(format: Format): String = format.resolution.ifEmpty {
@@ -652,11 +688,12 @@ class MainActivity : ThemedActivity() {
 
     private fun help() {
         AlertDialog.Builder(this).setTitle("게시물 저장")
-            .setMessage("X에서 공유 → dlTwi를 누르거나 링크를 붙여넣으세요. 직접 입력했다면 미디어 찾기를 누르세요.\n\n저장할 파일과 화질을 고르세요. 저장 중 버튼을 누르면 취소돼요. 저장한 파일이 기기 갤러리에 표시될 수 있어요.\n\n로그인이 필요하면 X 계정에서 한 번 로그인해 주세요. 본인이 열람하고 저장할 권한이 있는 파일만 이용하세요.\n\nX에서 공개로 확인된 게시물은 번호만 FxTwitter와 필요시 VxTwitter에 보내요. 더보기에서 자동 외부 조회를 끌 수 있어요.")
+            .setMessage("X에서 공유 → LumiTwiTake를 누르거나 링크를 붙여넣으세요. 직접 입력했다면 미디어 찾기를 누르세요.\n\n저장할 파일과 화질을 고르세요. 저장 중 버튼을 누르면 취소돼요. 저장한 파일이 기기 갤러리에 표시될 수 있어요.\n\n로그인이 필요하면 X 계정에서 한 번 로그인해 주세요. 본인이 열람하고 저장할 권한이 있는 파일만 이용하세요.\n\nX에서 공개로 확인된 게시물은 번호만 FxTwitter와 필요시 VxTwitter에 보내요. 더보기에서 자동 외부 조회를 끌 수 있어요.")
             .setPositiveButton("닫기", null).show()
     }
 
     private fun expand(show: Boolean) {
+        if (!show) cancelQuick()
         expanded = show
         form.visibility = if (show) View.VISIBLE else View.GONE
         val hasFiles = library.recent(1).isNotEmpty()
@@ -671,7 +708,7 @@ class MainActivity : ThemedActivity() {
         if (files.isEmpty()) {
             history.rule()
             history.put(label("아직 저장한 파일이 없어요.", 16, bold = true), top = 24)
-            history.put(label("X에서 공유 → dlTwi를 선택하면 바로 찾을 수 있어요.", 14, R.color.muted), top = 6)
+            history.put(label("X에서 공유 → LumiTwiTake를 선택하면 바로 찾을 수 있어요.", 14, R.color.muted), top = 6)
             return
         }
         fun tile(file: Saved, wide: Boolean) = GalleryTile(this, thumbnails, wide).apply {
@@ -723,9 +760,11 @@ class MainActivity : ThemedActivity() {
     }
 
     private fun options() {
+        cancelQuick()
         val automatic = prefs.getBoolean("publicMedia", true)
         val rows = arrayOf("다운로드 폴더", "저장 폴더  ·  " + library.folders.title, "테마",
-            "공개 글 외부 조회  ·  " + if (automatic) "켬" else "끔", "사용법", "기록 지우기")
+            "공개 글 외부 조회  ·  " + if (automatic) "켬" else "끔", "사용법", "기록 지우기",
+            "빠른 저장  ·  " + if (prefs.getBoolean("quickSave", false)) "켬" else "끔")
         AlertDialog.Builder(this).setItems(rows) { _, index ->
             when (index) {
                 0 -> launch(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS), "다운로드 폴더를 열 수 없어요.")
@@ -753,6 +792,16 @@ class MainActivity : ThemedActivity() {
                         prefs.edit().putBoolean("publicMedia", !automatic).apply()
                     }.show()
                 4 -> help()
+                6 -> {
+                    val enabled = prefs.getBoolean("quickSave", false)
+                    AlertDialog.Builder(this).setTitle("빠른 저장")
+                        .setMessage("앱의 붙여넣기나 공유로 받은 글은 파일을 찾은 뒤 3초 후에 저장해요. 파일 선택이나 화질을 바꾸면 자동 저장을 멈춰요. 기록과 겹치는 항목은 먼저 물어봐요.")
+                        .setNegativeButton("취소", null)
+                        .setPositiveButton(if (enabled) "끄기" else "켜기") { _, _ ->
+                            cancelQuick()
+                            prefs.edit().putBoolean("quickSave", !enabled).apply()
+                        }.show()
+                }
                 5 -> AlertDialog.Builder(this).setTitle("저장 기록을 지울까요?")
                     .setMessage("다운로드한 파일은 기기에 남아요.")
                     .setNegativeButton("취소", null)
