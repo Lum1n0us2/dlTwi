@@ -59,3 +59,53 @@ jobs:
           path: app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
           retention-days: 14
+
+  sign:
+    if: github.repository == 'Lum1n0us2/dlTwi' && (github.ref == 'refs/heads/release/2.0.0' || github.ref == 'refs/heads/main') && github.event.head_commit.message == 'Release LumiTwiTake 2.0.0'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: LumiTwiTake-unsigned
+      - name: Verify package identity
+        run: |
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          test -x "$tools/apksigner" || tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          echo "$tools" >> "$GITHUB_PATH"
+          "$tools/aapt" dump badging app-release-unsigned.apk > manifest.txt
+          grep -F "package: name='io.github.lum1n0us2.lumitwitake' versionCode='6' versionName='2.0.0'" manifest.txt
+          grep -F "application-label:'LumiTwiTake'" manifest.txt
+          "$tools/zipalign" -c 4 app-release-unsigned.apk
+      - name: Sign in an isolated runner
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -eu
+          umask 077
+          test -n "$KEYSTORE_BASE64" && test -n "$KEYSTORE_PASSWORD" && test -n "$KEY_ALIAS" || { echo 'Missing signing configuration'; exit 1; }
+          store="$(mktemp "$RUNNER_TEMP/key-XXXXXX")"
+          trap 'rm -f "$store"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$store"
+          unset KEYSTORE_BASE64
+          export KEY_PASSWORD="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
+          apksigner sign --ks "$store" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD --out LumiTwiTake-2.0.0.apk app-release-unsigned.apk
+      - name: Check signature and checksum
+        run: |
+          apksigner verify --verbose --print-certs LumiTwiTake-2.0.0.apk > verification.txt
+          grep -E 'Verified using|certificate SHA-256 digest' verification.txt
+          sha256sum LumiTwiTake-2.0.0.apk > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LumiTwiTake-2.0.0
+          path: |
+            LumiTwiTake-2.0.0.apk
+            SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
