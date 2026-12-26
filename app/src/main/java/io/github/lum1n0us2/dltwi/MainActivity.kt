@@ -787,9 +787,11 @@ class MainActivity : ThemedActivity() {
     private fun options() {
         cancelQuick()
         val automatic = prefs.getBoolean("publicMedia", true)
+        val parallel = prefs.getInt("parallel", 1).coerceIn(1, 3)
         val rows = arrayOf("다운로드 폴더", "저장 폴더  ·  " + library.folders.title, "테마",
             "공개 글 외부 조회  ·  " + if (automatic) "켬" else "끔", "사용법", "기록 지우기",
-            "빠른 저장  ·  " + if (prefs.getBoolean("quickSave", false)) "켬" else "끔")
+            "빠른 저장  ·  " + if (prefs.getBoolean("quickSave", false)) "켬" else "끔",
+            "동시 다운로드  ·  ${parallel}개")
         AlertDialog.Builder(this).setItems(rows) { _, index ->
             when (index) {
                 0 -> launch(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS), "다운로드 폴더를 열 수 없어요.")
@@ -817,6 +819,11 @@ class MainActivity : ThemedActivity() {
                         prefs.edit().putBoolean("publicMedia", !automatic).apply()
                     }.show()
                 4 -> help()
+                7 -> AlertDialog.Builder(this).setTitle("한 번에 받을 파일 수")
+                    .setSingleChoiceItems(arrayOf("1개씩", "2개씩", "3개씩"), parallel - 1) { dialog, index ->
+                        prefs.edit().putInt("parallel", index + 1).apply()
+                        dialog.dismiss()
+                    }.setNegativeButton("취소", null).show()
                 6 -> {
                     val enabled = prefs.getBoolean("quickSave", false)
                     AlertDialog.Builder(this).setTitle("빠른 저장")

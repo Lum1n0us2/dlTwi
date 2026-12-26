@@ -51,8 +51,10 @@ class TestThumbnailResolver : ShadowContentResolver() {
         val sheet = File("../docs/recent.png")
         if (System.getProperty("dltwi.gallery") == null && sheet.exists()) {
             val sample = BitmapFactory.decodeFile(sheet.path)
-            val tile = Bitmap.createBitmap(sample, 35 + (index % 4) * 77, 309 + (index / 4) * 77, 71, 71)
-            return tile
+            // Exclude the old overlay and camera marks from the source image.
+            if (index == 0) return Bitmap.createBitmap(sample, 55, 74, 220, 112)
+            val edge = if (index == 3 || index == 6) 46 else 66
+            return Bitmap.createBitmap(sample, 37 + (index % 4) * 78, 308 + (index / 4) * 78 + 71 - edge, edge, edge)
         }
         val folder = System.getProperty("dltwi.gallery")
         if (folder != null) return BitmapFactory.decodeFile(File(folder, "$index.jpg").path)!!
@@ -104,9 +106,11 @@ class ScreenTest {
         for (i in 31 downTo 0) {
             val video = i % 3 == 0
             val ext = if (video) "mp4" else "jpg"
-            library.record(Saved("example_${i + 10}_1.$ext",
+            val author = listOf("example", "landscape", "bluesky", "outdoor")[i % 4]
+            library.record(Saved("${author}_${i + 10}_1.$ext",
                 Uri.parse("content://media/external/downloads/$i"),
-                if (video) "video/mp4" else "image/jpeg", 1024L, 1000L))
+                if (video) "video/mp4" else "image/jpeg",
+                (if (video) 16256000L else 652000L) + i * 65247L, 1787149200000L - 1572000L * i))
         }
     }
 
@@ -322,14 +326,15 @@ class ScreenTest {
                 it.contentDescription?.endsWith("미리보기") == true && it.drawable != null
             } >= 2 }
             draw("mixed")
+            activity.getSharedPreferences("options", 0).edit().putInt("parallel", 2).apply()
             views().filterIsInstance<SaveButton>().single().performClick()
             assertEquals(listOf(true, false), Transfers.batch!!.files.map { it.photo })
             val service = Robolectric.buildService(SaveService::class.java).create()
             service.get().onStartCommand(Intent(), 0, 1)
             waitFor(85) { Transfers.batch == null }
-            assertEquals(listOf("pending", "publish", "pending", "publish"), provider.calls)
+            assertEquals(listOf("pending", "pending", "publish", "publish"), provider.calls.sorted())
             val files = (activity.application as DlTwi).library.recent()
-            assertEquals(listOf("video/mp4", "image/jpeg"), files.map { it.mime })
+            assertEquals(listOf("image/jpeg", "video/mp4"), files.map { it.mime }.sorted())
             for (file in files) {
                 val source = File(activity.cacheDir, "transfer-" + file.uri.lastPathSegment)
                 assertEquals(file.size, source.length())
@@ -508,6 +513,53 @@ class ScreenTest {
             Format("https://video.twimg.com/b.mp4", "640 × 360")), 67),
         Item(2, true, null, listOf(Format("https://pbs.twimg.com/media/x.jpg", "960 × 640")), 0)
     ))
+
+    @Test fun selectSeveralFilesAndRemoveOnlyTheirRecords() {
+        seed()
+        val full = Robolectric.buildActivity(GalleryActivity::class.java).setup()
+        gallery = full.get()
+        val grid = views().filterIsInstance<GridView>().single()
+        awaitView { grid.count == 32 && grid.childCount > 2 }
+        click("선택")
+        grid.performItemClick(grid.getChildAt(0), 0, 0L)
+        grid.performItemClick(grid.getChildAt(1), 1, 1L)
+        text("2개 선택")
+        click("선택 작업")
+        ShadowAlertDialog.getLatestAlertDialog().listView.performItemClick(null, 0, 0L)
+        main.idle()
+        val chooser = shadowOf(full.get()).nextStartedActivity
+        assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+        val send = chooser.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)!!
+        assertEquals(Intent.ACTION_SEND_MULTIPLE, send.action)
+        assertEquals(2, send.clipData!!.itemCount)
+        assertTrue(send.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+        click("선택 작업")
+        ShadowAlertDialog.getLatestAlertDialog().listView.performItemClick(null, 2, 2L)
+        main.idle()
+        ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
+        main.idle()
+        text("2개 선택")
+        assertEquals(32, grid.count)
+        click("선택 작업")
+        ShadowAlertDialog.getLatestAlertDialog().listView.performItemClick(null, 1, 1L)
+        main.idle()
+        ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        awaitView { grid.count == 30 }
+        assertEquals("2", (grid.getItemAtPosition(0) as Saved).uri.lastPathSegment)
+        full.pause().stop().destroy()
+    }
+
+    @Test fun downloadLimitPersistsInSettings() {
+        val home = Robolectric.buildActivity(MainActivity::class.java).setup()
+        activity = home.get()
+        option("동시 다운로드")
+        val choices = ShadowAlertDialog.getLatestAlertDialog().listView
+        assertEquals(0, choices.checkedItemPosition)
+        choices.performItemClick(null, 1, 1)
+        main.idle()
+        assertEquals(2, activity.getSharedPreferences("options", 0).getInt("parallel", 1))
+        home.pause().stop().destroy()
+    }
 
     @Test fun fastSaveCanBeStoppedAndOnlyRunsOnce() {
         val home = Robolectric.buildActivity(MainActivity::class.java).setup()

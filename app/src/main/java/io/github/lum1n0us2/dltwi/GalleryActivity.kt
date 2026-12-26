@@ -29,6 +29,11 @@ class GalleryActivity : ThemedActivity() {
     private lateinit var grid: GridView
     private lateinit var counter: TextView
     private lateinit var empty: TextView
+    private lateinit var order: Button
+    private lateinit var pick: Button
+    private lateinit var tasks: Button
+    private var picking = false
+    private val selected = linkedSetOf<Uri>()
     private var files = emptyList<Saved>()
     private var filter = 0
     private var initialPosition = 0
@@ -73,7 +78,14 @@ class GalleryActivity : ThemedActivity() {
         }
         val tools = page.put(row())
         counter = tools.put(label("기록을 불러오는 중", 14, R.color.muted), width = 0, weight = 1f)
-        val order = tools.put(action(sorts[sort] + "  ▾") {}, width = ViewGroup.LayoutParams.WRAP_CONTENT)
+        tasks = tools.put(action("선택 작업") { selectedActions() }, width = ViewGroup.LayoutParams.WRAP_CONTENT)
+        tasks.visibility = View.GONE
+        pick = tools.put(action("선택") {
+            picking = !picking
+            selected.clear()
+            selectionChanged()
+        }, width = ViewGroup.LayoutParams.WRAP_CONTENT)
+        order = tools.put(action(sorts[sort] + "  ▾") {}, width = ViewGroup.LayoutParams.WRAP_CONTENT)
         order.setOnClickListener {
             AlertDialog.Builder(this).setTitle("정렬 기준")
                 .setSingleChoiceItems(sorts, sort) { d, i ->
@@ -98,9 +110,17 @@ class GalleryActivity : ThemedActivity() {
             setPadding(0, 0, 0, dp(24))
             clipToPadding = false
             adapter = this@GalleryActivity.adapter
-            setOnItemClickListener { _, _, position, _ -> openFile(this@GalleryActivity.adapter.getItem(position)) }
+            setOnItemClickListener { _, _, position, _ ->
+                val file = this@GalleryActivity.adapter.getItem(position)
+                if (!picking) openFile(file)
+                else {
+                    if (!selected.add(file.uri)) selected.remove(file.uri)
+                    selectionChanged()
+                }
+            }
             setOnItemLongClickListener { _, _, position, _ ->
-                fileOptions(this@GalleryActivity.adapter.getItem(position)) { refresh() }
+                if (picking) performItemClick(getChildAt(position - firstVisiblePosition), position, position.toLong())
+                else fileOptions(this@GalleryActivity.adapter.getItem(position)) { refresh() }
                 true
             }
         }, height = 0, weight = 1f)
@@ -164,6 +184,53 @@ class GalleryActivity : ThemedActivity() {
         }
     }
 
+    private fun selectionChanged() {
+        pick.text = if (picking) "취소" else "선택"
+        pick.isEnabled = picking || adapter.count > 0
+        order.visibility = if (picking) View.GONE else View.VISIBLE
+        tasks.visibility = if (picking) View.VISIBLE else View.GONE
+        tasks.isEnabled = selected.isNotEmpty()
+        counter.text = if (picking) "${selected.size}개 선택" else "${adapter.count}개"
+        adapter.notifyDataSetChanged()
+    }
+
+    private fun selectedActions() {
+        val chosen = adapter.items.filter { it.uri in selected }
+        if (chosen.isEmpty()) return
+        AlertDialog.Builder(this).setItems(arrayOf("파일 공유", "기록에서 빼기", "기기에서 파일 삭제")) { _, index ->
+            if (index == 0) shareFiles(chosen)
+            else confirmRemoval(chosen, deleteFiles = index == 2)
+        }.sheet("${chosen.size}개 선택")
+    }
+
+    private fun confirmRemoval(chosen: List<Saved>, deleteFiles: Boolean) {
+        val count = chosen.size
+        AlertDialog.Builder(this)
+            .setTitle(if (deleteFiles) "기기에서 파일 ${count}개를 삭제할까요?" else "목록에서 ${count}개를 뺄까요?")
+            .setMessage(if (deleteFiles) "실제 파일과 다운로드 기록을 함께 지워요. 이 작업은 되돌릴 수 없어요."
+                else "저장한 파일은 기기에 남아요.")
+            .setNegativeButton("취소", null)
+            .setPositiveButton(if (deleteFiles) "파일 삭제" else "빼기") { _, _ ->
+                val app = application as DlTwi
+                picking = false
+                selected.clear()
+                selectionChanged()
+                worker.execute {
+                    val failed = chosen.count { file ->
+                        runCatching {
+                            if (deleteFiles) app.deleteSavedFile(file) else app.library.forget(file)
+                        }.isFailure
+                    }
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        refresh()
+                        if (failed > 0) android.widget.Toast.makeText(this,
+                            "${failed}개를 지우지 못했어요. 다운로드 폴더를 확인하세요.", android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }
+            }.show()
+    }
+
     private fun styleFilters() {
         buttons.forEachIndexed { index, button ->
             val active = filter == index
@@ -199,9 +266,12 @@ class GalleryActivity : ThemedActivity() {
                 previous[uri] = Point(tile.left, tile.top)
             }
         }
+        if (filter != index) {
+            picking = false
+            selected.clear()
+        } else if (picking) selected.retainAll(next.map { it.uri }.toSet())
         filter = index
         styleFilters()
-        counter.text = "${next.size}개"
         empty.text = when (index) {
             1 -> "저장한 동영상이 없어요."
             2 -> "저장한 사진이 없어요."
@@ -209,7 +279,7 @@ class GalleryActivity : ThemedActivity() {
         }
         empty.visibility = if (next.isEmpty()) View.VISIBLE else View.GONE
         adapter.items = next
-        adapter.notifyDataSetChanged()
+        selectionChanged()
         if (animate) grid.setSelection(0)
         if (previous.isNotEmpty()) animateTiles(next, previous)
     }
@@ -239,6 +309,12 @@ class GalleryActivity : ThemedActivity() {
         })
     }
 
+    private fun describeSelection(view: View, file: Saved) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            view.stateDescription = if (!picking) null else if (file.uri in selected) "선택됨" else "선택 안 됨"
+        }
+    }
+
     private inner class Tiles : BaseAdapter() {
         var items: List<Saved> = emptyList()
         override fun getCount() = items.size
@@ -253,6 +329,8 @@ class GalleryActivity : ThemedActivity() {
                 row.scaleX = 1f
                 row.scaleY = 1f
                 row.bind(items[position])
+                row.mark(items[position].uri in selected)
+                describeSelection(row, items[position])
                 return row
             }
             val tile = recycled as? GalleryTile ?: GalleryTile(this@GalleryActivity, thumbnails)
@@ -262,6 +340,8 @@ class GalleryActivity : ThemedActivity() {
             tile.scaleX = 1f
             tile.scaleY = 1f
             tile.bind(items[position])
+            tile.mark(items[position].uri in selected)
+            describeSelection(tile, items[position])
             return tile
         }
     }

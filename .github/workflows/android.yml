@@ -43,7 +43,7 @@ jobs:
           assert count > 0
           PY
       - name: Test public X video and shared mixed post
-        if: github.ref == 'refs/heads/release/2.0.0' && github.event.head_commit.message == 'Verify X profiles and public media'
+        if: github.ref == 'refs/heads/release/2.0.0' && github.event.head_commit.message == 'Test parallel downloads and multi-select actions'
         run: |
           bash gradlew --no-daemon --continue -Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2 -Ddltwi.smoke="$RUNNER_TEMP/smoke.mp4" -Ddltwi.mixed="$RUNNER_TEMP/mixed" testDebugUnitTest --tests '*.TransferTest.optionalPublicPostSmokeTest' --tests '*.ScreenTest.optionalSharedMixedMediaThroughSaveService'
           wc -c "$RUNNER_TEMP/smoke.mp4" "$RUNNER_TEMP/mixed/"*

@@ -109,45 +109,45 @@ class SaveService : Service() {
         val library = (application as DlTwi).library
         val stopped = Transfers.cancelled
         val count = batch.files.size
-        var saved = 0
+        val limit = getSharedPreferences("options", MODE_PRIVATE).getInt("parallel", 1).coerceIn(1, 3)
         var lastUpdate = 0L
         var lastNotification = 0L
-        for ((index, file) in batch.files.withIndex()) {
-            if (stopped.get()) break
-            val name = (batch.author.ifEmpty { "X" }) + "_" + batch.id + "_" + file.number +
-                if (file.cover) "_cover" else ""
-            try {
-                fun report(bytes: Long, size: Long) {
-                    val now = SystemClock.elapsedRealtime()
-                    if (now - lastUpdate < 100) return
-                    lastUpdate = now
-                    val label = if (size > 0) "${bytes * 100 / size}%" else android.text.format.Formatter.formatShortFileSize(this, bytes)
-                    val part = if (size > 0) (bytes.toFloat() / size).coerceAtMost(1f) else 0f
-                    val progress = Progress((index + part) / count, label, "${index + 1}/$count")
-                    main.post {
-                        if (!stopped.get()) {
-                            Transfers.show(progress)
-                            if (now - lastNotification >= 1000) {
-                                manager.notify(1, notification(progress))
-                                lastNotification = now
-                            }
+        val queue = TransferQueue(count, limit) { fraction, ordinal, unknownBytes ->
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastUpdate >= 100) {
+                lastUpdate = now
+                val label = if (unknownBytes > 0 && count == 1)
+                    android.text.format.Formatter.formatShortFileSize(this, unknownBytes)
+                else "${(fraction * 100).toInt()}%"
+                val progress = Progress(fraction, label, "$ordinal/$count")
+                main.post {
+                    if (!stopped.get() && Transfers.batch === batch) {
+                        Transfers.show(progress)
+                        if (now - lastNotification >= 1000) {
+                            manager.notify(1, notification(progress))
+                            lastNotification = now
                         }
                     }
                 }
-                val entry = if (file.format.hls) {
-                    library.publish(name, FileType.MP4, stopped::get) { output ->
-                        Hls.write(file.format, output, stopped::get, { done, sum ->
-                            report(done.toLong(), sum.toLong())
-                        })
-                    }
-                } else Network.download(file.format, file.photo) { type, input, size ->
-                    library.write(name, type, input, size, stopped::get) { bytes -> report(bytes, size) }
-                }
-                library.record(entry)
-                saved++
-            } catch (_: Exception) {
-                if (stopped.get()) break
             }
+        }
+        // HLS can hold a complete media fragment in memory. Process only one of those at a time.
+        val hlsLock = Any()
+        val saved = queue.run(stopped::get) { index, report ->
+            val file = batch.files[index]
+            val name = (batch.author.ifEmpty { "X" }) + "_" + batch.id + "_" + file.number +
+                if (file.cover) "_cover" else ""
+            val entry = if (file.format.hls) synchronized(hlsLock) {
+                if (stopped.get()) throw java.util.concurrent.CancellationException()
+                library.publish(name, FileType.MP4, stopped::get) { output ->
+                    Hls.write(file.format, output, stopped::get, { done, sum ->
+                        report(done.toLong(), sum.toLong())
+                    })
+                }
+            } else Network.download(file.format, file.photo) { type, input, size ->
+                library.write(name, type, input, size, stopped::get) { bytes -> report(bytes, size) }
+            }
+            library.record(entry)
         }
         return when {
             saved == count -> Outcome("파일 ${saved}개를 Download/LumiTwiTake에 저장했어요.", true)

@@ -16,7 +16,7 @@ import android.widget.VideoView
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
-/** Open only a local item selected in dlTwi. No media address or account is needed. */
+/** Open only a local item selected in LumiTwiTake. No media address or account is needed. */
 class ViewerActivity : ThemedActivity() {
     private lateinit var file: Saved
     private lateinit var stage: FrameLayout

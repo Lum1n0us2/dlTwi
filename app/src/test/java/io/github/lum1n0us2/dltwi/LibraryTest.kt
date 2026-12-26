@@ -19,13 +19,13 @@ import java.io.IOException
 import java.util.concurrent.CancellationException
 
 class TestDownloads : ContentProvider() {
-    val calls = mutableListOf<String>()
+    val calls = java.util.Collections.synchronizedList(mutableListOf<String>())
     private var next = 1
     val file get() = File(context!!.cacheDir, "transfer-1")
 
     override fun onCreate() = true
     override fun getType(uri: Uri) = "video/mp4"
-    override fun insert(uri: Uri, values: ContentValues?): Uri {
+    @Synchronized override fun insert(uri: Uri, values: ContentValues?): Uri {
         assertEquals("Download/LumiTwiTake", values?.getAsString(MediaColumns.RELATIVE_PATH))
         assertEquals(1, values?.getAsInteger(MediaColumns.IS_PENDING))
         calls.add("pending")

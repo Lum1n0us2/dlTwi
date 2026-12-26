@@ -52,6 +52,22 @@ class GalleryTile(
     } else null
     private val radius = if (wide) 14 else 10
     private val corners = Path()
+    private val check = ImageView(host).apply {
+        setImageResource(R.drawable.file_selected)
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        visibility = GONE
+    }
+
+    fun mark(selected: Boolean) {
+        isActivated = selected
+        check.visibility = if (selected) VISIBLE else GONE
+        if (selected && check.parent == null) {
+            addView(check, LayoutParams(host.dp(24), host.dp(24), Gravity.BOTTOM or Gravity.END).apply {
+                bottomMargin = host.dp(4)
+                marginEnd = bottomMargin
+            })
+        }
+    }
 
     init {
         background = host.box(radius, R.color.line)
@@ -65,6 +81,7 @@ class GalleryTile(
         foreground = StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_pressed),
                 GradientDrawable().apply { setColor(0x44000000) })
+            addState(intArrayOf(android.R.attr.state_activated), ring())
             addState(intArrayOf(android.R.attr.state_focused), ring())
             addState(intArrayOf(android.R.attr.state_hovered), ring())
         }
@@ -151,6 +168,7 @@ class SavedRow(private val owner: Activity, thumbnails: Thumbnails) : android.wi
     private val art = GalleryTile(owner, thumbnails)
     private val title = owner.label("", 15, bold = true)
     private val detail = owner.label("", 13, R.color.muted)
+    private val arrow = ImageView(owner)
 
     init {
         orientation = HORIZONTAL
@@ -163,11 +181,19 @@ class SavedRow(private val owner: Activity, thumbnails: Thumbnails) : android.wi
             put(title.apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE })
             put(detail.apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }, top = 4)
         }, width = 0, weight = 1f, left = 12)
-        put(ImageView(owner).apply {
+        put(arrow.apply {
             setImageResource(R.drawable.gallery_arrow)
             setColorFilter(owner.getColor(R.color.muted))
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }, width = owner.dp(20), height = owner.dp(20), left = 8)
+    }
+
+    fun mark(selected: Boolean) {
+        if (isActivated == selected) return
+        isActivated = selected
+        background = owner.states(surface = if (selected) R.color.soft else R.color.page)
+        arrow.setImageResource(if (selected) R.drawable.file_selected else R.drawable.gallery_arrow)
+        if (selected) arrow.clearColorFilter() else arrow.setColorFilter(owner.getColor(R.color.muted))
     }
 
     fun bind(file: Saved) {
@@ -203,6 +229,32 @@ internal fun Activity.shareFile(file: Saved) {
     val send = Intent(Intent.ACTION_SEND).setType(file.mime)
         .putExtra(Intent.EXTRA_STREAM, file.uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     launchMedia(Intent.createChooser(send, "파일 공유"))
+}
+
+internal fun Activity.shareFiles(files: List<Saved>) {
+    if (files.isEmpty()) return
+    if (files.size == 1) return shareFile(files.first())
+    val type = when {
+        files.all { it.video } -> "video/*"
+        files.none { it.video } -> "image/*"
+        else -> "*/*"
+    }
+    val send = Intent(Intent.ACTION_SEND_MULTIPLE).setType(type)
+        .putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(files.map { it.uri }))
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    send.clipData = ClipData.newRawUri("파일", files.first().uri).apply {
+        files.drop(1).forEach { addItem(ClipData.Item(it.uri)) }
+    }
+    launchMedia(Intent.createChooser(send, "파일 공유"))
+}
+
+internal fun DlTwi.deleteSavedFile(file: Saved) {
+    require(file.uri.scheme == "content" && file.uri.authority == "media")
+    require(file.uri.pathSegments.let {
+        it.size == 3 && it[1] == "downloads" && it[2].toLongOrNull() != null
+    })
+    check(contentResolver.delete(file.uri, null, null) == 1)
+    library.forget(file)
 }
 
 fun Activity.fileOptions(file: Saved, changed: () -> Unit) {
@@ -242,15 +294,8 @@ fun Activity.fileOptions(file: Saved, changed: () -> Unit) {
             .setNegativeButton("취소", null)
             .setPositiveButton("파일 삭제") { _, _ ->
                 val app = application as DlTwi
-                kotlin.concurrent.thread(name = "dlTwi-remove") {
-                    val deleted = runCatching {
-                        require(file.uri.scheme == "content" && file.uri.authority == "media")
-                        require(file.uri.pathSegments.let {
-                            it.size == 3 && it[1] == "downloads" && it[2].toLongOrNull() != null
-                        })
-                        check(app.contentResolver.delete(file.uri, null, null) == 1)
-                        app.library.forget(file)
-                    }.isSuccess
+                kotlin.concurrent.thread(name = "LumiTwiTake-remove") {
+                    val deleted = runCatching { app.deleteSavedFile(file) }.isSuccess
                     runOnUiThread {
                         if (isDestroyed || isFinishing) return@runOnUiThread
                         if (deleted) changed() else Toast.makeText(this,
