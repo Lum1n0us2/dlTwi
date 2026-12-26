@@ -47,6 +47,13 @@ class TestThumbnailResolver : ShadowContentResolver() {
         signal?.throwIfCanceled()
         if (uri.authority == "test.downloads") throw java.io.FileNotFoundException()
         val index = uri.lastPathSegment!!.toInt() % 8
+        // Earlier gallery screenshot contains the eight landscape fixtures, never a device photo.
+        val sheet = File("../docs/recent.png")
+        if (System.getProperty("dltwi.gallery") == null && sheet.exists()) {
+            val sample = BitmapFactory.decodeFile(sheet.path)
+            val tile = Bitmap.createBitmap(sample, 35 + (index % 4) * 77, 309 + (index / 4) * 77, 71, 71)
+            return tile
+        }
         val folder = System.getProperty("dltwi.gallery")
         if (folder != null) return BitmapFactory.decodeFile(File(folder, "$index.jpg").path)!!
         return Bitmap.createBitmap(size.width, size.height, Bitmap.Config.ARGB_8888)
@@ -83,7 +90,7 @@ class ScreenTest {
     }
 
     private fun waitForPhotos() {
-        if (System.getProperty("dltwi.gallery") != null) {
+        if (System.getProperty("dltwi.gallery") != null || File("../docs/recent.png").exists()) {
             awaitView {
                 val thumbnails = views().filterIsInstance<GalleryTile>()
                 thumbnails.isNotEmpty() && thumbnails.all { (it.getChildAt(0) as ImageView).drawable != null &&
@@ -188,7 +195,7 @@ class ScreenTest {
     }
 
     private fun option(label: String) {
-        icon("더보기")
+        click("설정")
         val list = ShadowAlertDialog.getLatestAlertDialog().listView
         val index = (0 until list.count).first { list.getItemAtPosition(it).toString().startsWith(label) }
         list.performItemClick(null, index, index.toLong())
@@ -369,6 +376,11 @@ class ScreenTest {
         activity = home.get()
         waitForPhotos()
         draw("recent")
+        assertEquals(8, views().filterIsInstance<SavedRow>().size)
+        icon("격자 보기")
+        main.idle()
+        waitForPhotos()
+        draw("recent-grid")
         val tiles = views().filterIsInstance<GalleryTile>()
         assertEquals(9, tiles.size)
         assertTrue(tiles[0].width > tiles[1].width * 3)
@@ -424,7 +436,9 @@ class ScreenTest {
         main.idleFor(Duration.ofMillis(1300))
         assertEquals(21, grid.count)
         grid.performItemClick(grid.getChildAt(0), 0, 0L)
-        assertEquals("1", shadowOf(full.get()).nextStartedActivity.data!!.lastPathSegment)
+        val opened = shadowOf(full.get()).nextStartedActivity
+        assertEquals("1", opened.data!!.lastPathSegment)
+        assertEquals(ViewerActivity::class.java.name, opened.component!!.className)
         grid.onItemLongClickListener!!.onItemLongClick(grid, grid.getChildAt(0), 0, 0L)
         ShadowAlertDialog.getLatestAlertDialog().listView.performItemClick(null, 3, 3)
         main.idle()
@@ -432,6 +446,9 @@ class ScreenTest {
         awaitView { grid.count == 20 }
         click("전체")
         assertEquals(31, grid.count)
+        icon("목록 보기")
+        awaitView { grid.numColumns == 1 && grid.getChildAt(0) is SavedRow }
+        draw("all-rows")
         click("닫기")
         assertTrue(full.get().isFinishing)
         full.pause().stop().destroy()
@@ -450,6 +467,8 @@ class ScreenTest {
         click("접기")
         waitForPhotos()
         draw("recent-dark")
+        icon("격자 보기")
+        draw("recent-grid-dark")
         home.pause().stop().destroy()
     }
 
@@ -581,7 +600,7 @@ class ScreenTest {
         assertEquals(Intent.ACTION_VIEW, shadowOf(activity).nextStartedActivity.action)
         main.idleFor(Duration.ofSeconds(4))
         assertFalse(save.isDone())
-        views().filterIsInstance<GalleryTile>().last().performClick()
+        views().filterIsInstance<SavedRow>().last().performClick()
         assertEquals(Intent.ACTION_VIEW, shadowOf(activity).nextStartedActivity.action)
         option("다운로드 폴더")
         assertEquals(DownloadManager.ACTION_VIEW_DOWNLOADS, shadowOf(activity).nextStartedActivity.action)

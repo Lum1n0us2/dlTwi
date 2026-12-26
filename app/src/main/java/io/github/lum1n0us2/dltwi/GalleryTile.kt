@@ -50,7 +50,7 @@ class GalleryTile(
         ellipsize = TextUtils.TruncateAt.END
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     } else null
-    private val radius = if (wide) 16 else 10
+    private val radius = if (wide) 14 else 10
     private val corners = Path()
 
     init {
@@ -143,6 +143,41 @@ class GalleryTile(
                 }
             }
         }
+    }
+}
+
+/** Same thumbnail loader as the optional grid. A row never keeps a full bitmap. */
+class SavedRow(private val owner: Activity, thumbnails: Thumbnails) : android.widget.LinearLayout(owner) {
+    private val art = GalleryTile(owner, thumbnails)
+    private val title = owner.label("", 15, bold = true)
+    private val detail = owner.label("", 13, R.color.muted)
+
+    init {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(owner.dp(4), owner.dp(8), owner.dp(4), owner.dp(8))
+        background = owner.states()
+        art.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        put(art, width = owner.dp(56), height = owner.dp(56))
+        put(owner.column().apply {
+            put(title.apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE })
+            put(detail.apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }, top = 4)
+        }, width = 0, weight = 1f, left = 12)
+        put(ImageView(owner).apply {
+            setImageResource(R.drawable.gallery_arrow)
+            setColorFilter(owner.getColor(R.color.muted))
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, width = owner.dp(20), height = owner.dp(20), left = 8)
+    }
+
+    fun bind(file: Saved) {
+        art.bind(file)
+        title.text = file.author?.let { "@$it" } ?: file.name
+        val type = if (file.video) "동영상" else "사진"
+        val size = Formatter.formatShortFileSize(owner, file.size)
+        val date = DateFormat.format("MM.dd HH:mm", file.time)
+        detail.text = "$type  ·  $size  ·  $date"
+        contentDescription = "$type 열기, ${file.name}, $date"
     }
 }
 

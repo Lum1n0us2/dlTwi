@@ -33,6 +33,7 @@ private class Screen {
 }
 
 class MainActivity : ThemedActivity() {
+    companion object { private const val GALLERY = 20 }
     internal var resolve: (String) -> Post? = { Lookup.publicPost(it) }
     private var job: Future<*>? = null
     private var reader: XReader? = null
@@ -93,7 +94,22 @@ class MainActivity : ThemedActivity() {
                 page.layoutParams = page.layoutParams.apply { this.width = width }
             }
         }
-        host.addView(scroll)
+        val content = column().apply { setBackgroundColor(getColor(R.color.page)) }
+        content.put(scroll, height = 0, weight = 1f)
+        content.put(navigation(0) { tab ->
+            when (tab) {
+                0 -> {
+                    scroll.smoothScrollTo(0, 0)
+                    if (!busy && !screen.loading && library.recent(1).isNotEmpty()) expand(false)
+                }
+                1 -> {
+                    cancelQuick()
+                    startActivityForResult(Intent(this, GalleryActivity::class.java), GALLERY)
+                }
+                2 -> options()
+            }
+        })
+        host.addView(content)
         setContentView(host)
         buildForm()
         page.requestFocus()
@@ -202,15 +218,9 @@ class MainActivity : ThemedActivity() {
             page.requestFocus()
         }, width = WRAP_CONTENT)
         account = bar.put(action("X 계정") {
+            cancelQuick()
             startActivityForResult(Intent(this, XWebActivity::class.java), XWebActivity.ACCOUNT)
         }, width = WRAP_CONTENT)
-        bar.put(ImageButton(this).apply {
-            setImageResource(R.drawable.more)
-            setColorFilter(getColor(R.color.ink))
-            background = states()
-            contentDescription = "더보기"
-            setOnClickListener { options() }
-        }, width = dp(48), height = dp(48))
         add = ImageButton(this).apply {
             setImageResource(R.drawable.add)
             setColorFilter(getColor(R.color.on_accent))
@@ -228,7 +238,7 @@ class MainActivity : ThemedActivity() {
         }
         host.addView(add, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.END or Gravity.BOTTOM).apply {
             marginEnd = dp(20)
-            bottomMargin = dp(24)
+            bottomMargin = dp(72)
         })
 
         form = page.put(column())
@@ -456,6 +466,10 @@ class MainActivity : ThemedActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == GALLERY) {
+            if (resultCode == GalleryActivity.SHOW_SETTINGS) options()
+            return
+        }
         if (requestCode == XWebActivity.ACCOUNT) {
             if (resultCode == XWebActivity.CLEARED) {
                 resetResults()
@@ -680,7 +694,7 @@ class MainActivity : ThemedActivity() {
 
     private fun help() {
         AlertDialog.Builder(this).setTitle("게시물 저장")
-            .setMessage("X에서 공유 → LumiTwiTake를 누르거나 링크를 붙여넣으세요. 직접 입력했다면 미디어 찾기를 누르세요.\n\n저장할 파일과 화질을 고르세요. 저장 중 버튼을 누르면 취소돼요. 저장한 파일이 기기 갤러리에 표시될 수 있어요.\n\n로그인이 필요하면 X 계정에서 한 번 로그인해 주세요. 본인이 열람하고 저장할 권한이 있는 파일만 이용하세요.\n\nX에서 공개로 확인된 게시물은 번호만 FxTwitter와 필요시 VxTwitter에 보내요. 더보기에서 자동 외부 조회를 끌 수 있어요.")
+            .setMessage("X에서 공유 → LumiTwiTake를 누르거나 링크를 붙여넣으세요. 직접 입력했다면 미디어 찾기를 누르세요.\n\n저장할 파일과 화질을 고르세요. 저장 중 버튼을 누르면 취소돼요. 저장한 파일이 기기 갤러리에 표시될 수 있어요.\n\n로그인이 필요하면 X 계정에서 한 번 로그인해 주세요. 본인이 열람하고 저장할 권한이 있는 파일만 이용하세요.\n\nX에서 공개로 확인된 게시물은 번호만 FxTwitter와 필요시 VxTwitter에 보내요. 설정에서 자동 외부 조회를 끌 수 있어요.")
             .setPositiveButton("닫기", null).show()
     }
 
@@ -710,32 +724,49 @@ class MainActivity : ThemedActivity() {
             setOnLongClickListener { fileOptions(file, ::showHistory); true }
         }
         history.put(tile(files.first(), true))
-        val panel = history.put(column(), top = 16)
-        panel.background = box(18, R.color.surface)
-        panel.setPadding(dp(10), dp(4), dp(10), dp(12))
-        val heading = panel.put(action("최근 다운로드") {
-            startActivity(Intent(this, GalleryActivity::class.java))
-        })
-        heading.textSize = 17f
-        heading.gravity = Gravity.CENTER_VERTICAL or Gravity.START
-        heading.setPadding(dp(4), 0, dp(4), 0)
-        heading.setTextColor(getColor(R.color.ink))
-        heading.background = states(surface = R.color.surface)
-        heading.contentDescription = "최근 다운로드 전체 보기"
-        heading.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, R.drawable.gallery_arrow, 0)
-        files.chunked(4).forEach { group ->
-            val line = panel.put(row(), top = 4)
-            repeat(4) { index ->
-                val view = group.getOrNull(index)?.let { tile(it, false) } ?: Space(this)
-                line.put(view, width = 0, weight = 1f, left = if (index == 0) 0 else 4)
+        val compact = prefs.getBoolean("grid", false)
+        val heading = history.put(row(), top = 16)
+        heading.put(action("최근 다운로드") {
+            cancelQuick()
+            startActivityForResult(Intent(this, GalleryActivity::class.java), GALLERY)
+        }.apply {
+            textSize = 15f
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            setPadding(0, 0, dp(8), 0)
+            setTextColor(getColor(R.color.ink))
+            contentDescription = "최근 다운로드 전체 보기"
+            setCompoundDrawablesRelativeWithIntrinsicBounds(null, null,
+                getDrawable(R.drawable.gallery_arrow)!!.mutate().apply { setTint(getColor(R.color.muted)) }, null)
+        }, width = 0, weight = 1f)
+        heading.put(layoutToggle(compact) {
+            prefs.edit().putBoolean("grid", !compact).apply()
+            showHistory()
+        }, width = dp(44), height = dp(44), left = 4)
+        if (compact) {
+            files.chunked(4).forEach { group ->
+                val line = history.put(row(), top = 4)
+                repeat(4) { index ->
+                    val view = group.getOrNull(index)?.let { tile(it, false) } ?: Space(this)
+                    line.put(view, width = 0, weight = 1f, left = if (index == 0) 0 else 4)
+                }
+            }
+        } else {
+            files.forEach { file ->
+                history.rule()
+                history.put(SavedRow(this, thumbnails).apply {
+                    bind(file)
+                    isFocusable = true
+                    setOnClickListener { openFile(file) }
+                    setOnLongClickListener { fileOptions(file, ::showHistory); true }
+                })
             }
         }
-        val frequent = history.put(column(), top = 18)
+        val frequent = history.put(column(), top = 24)
         workers.execute {
             val users = library.frequentAuthors()
             runOnUiThread {
                 if (isDestroyed || frequent.parent == null || users.isEmpty()) return@runOnUiThread
-                frequent.put(label("자주 저장한 계정", 17, bold = true).apply { isAccessibilityHeading = true })
+                frequent.put(label("자주 저장한 계정", 15, bold = true).apply { isAccessibilityHeading = true })
                 val scroll = frequent.put(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }, top = 4)
                 val names = row()
                 scroll.addView(names)

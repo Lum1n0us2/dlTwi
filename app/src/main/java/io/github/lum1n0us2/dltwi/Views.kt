@@ -184,3 +184,35 @@ fun AlertDialog.Builder.sheet(title: String): AlertDialog {
     }
     return dialog
 }
+
+fun Context.navigation(active: Int, navigate: (Int) -> Unit) = column().apply {
+    setBackgroundColor(getColor(R.color.surface))
+    rule()
+    val items = put(row(), height = dp(56))
+    val icons = intArrayOf(R.drawable.nav_home, R.drawable.nav_library, R.drawable.nav_settings)
+    listOf("홈", "보관함", "설정").forEachIndexed { index, title ->
+        val color = getColor(if (index == active) R.color.active_text else R.color.muted)
+        items.put(action(title) { navigate(index) }.apply {
+            textSize = 11f
+            isSelected = index == active
+            typeface = Typeface.create(Typeface.DEFAULT, if (isSelected) 600 else 500, false)
+            gravity = Gravity.CENTER
+            val icon = getDrawable(icons[index])!!.mutate()
+            icon.setTint(color)
+            setCompoundDrawablesRelativeWithIntrinsicBounds(null, icon, null, null)
+            compoundDrawablePadding = dp(2)
+            setPadding(0, dp(4), 0, dp(4))
+            setTextColor(color)
+            background = states(surface = R.color.surface)
+        }, width = 0, height = dp(56), weight = 1f)
+    }
+}
+
+fun Context.layoutToggle(grid: Boolean, toggle: () -> Unit) =
+    android.widget.ImageButton(this).apply {
+        contentDescription = if (grid) "목록 보기" else "격자 보기"
+        setImageResource(if (grid) R.drawable.nav_list else R.drawable.nav_grid)
+        setColorFilter(getColor(R.color.muted))
+        background = states()
+        setOnClickListener { toggle() }
+    }

@@ -32,6 +32,15 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/screens"
           bash gradlew --no-daemon --continue -Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2 -Ddltwi.shots="$RUNNER_TEMP/screens" testDebugUnitTest assembleRelease
+      - name: Review test fixture renders
+        if: always() && github.ref == 'refs/heads/release/2.0.0'
+        run: |
+          for name in empty recent recent-grid recent-dark choice all-rows movies; do
+            file="$RUNNER_TEMP/screens/$name.png"
+            if test -f "$file"; then
+              base64 -w 6000 "$file" | sed "s/^/RENDER-$name /"
+            fi
+          done
       - name: Show test failures
         if: failure()
         run: |

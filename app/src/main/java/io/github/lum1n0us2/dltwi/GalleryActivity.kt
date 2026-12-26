@@ -19,6 +19,8 @@ import android.widget.TextView
 import java.util.concurrent.Executors
 
 class GalleryActivity : ThemedActivity() {
+    companion object { const val SHOW_SETTINGS = RESULT_FIRST_USER + 10 }
+    private var compact = false
     private val thumbnails by lazy { Thumbnails(this) }
     private val worker = Executors.newSingleThreadExecutor()
     private val adapter = Tiles()
@@ -39,23 +41,29 @@ class GalleryActivity : ThemedActivity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         filter = state?.getInt("filter") ?: 0
+        compact = preferences.getBoolean("grid", false)
         sort = preferences.getInt("sort", 0).coerceIn(0, sorts.lastIndex)
         author = intent.getStringExtra("author")
         initialPosition = state?.getInt("position") ?: 0
         val root = column().apply { setBackgroundColor(getColor(R.color.page)) }
-        if (Build.VERSION.SDK_INT >= 30) {
-            if (Build.VERSION.SDK_INT < 35) window.setDecorFitsSystemWindows(false)
-            root.setOnApplyWindowInsetsListener { view, insets ->
-                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-                view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-                insets
-            }
-        }
+        root.safeArea(ime = true)
         val page = root.put(column(), height = 0, weight = 1f)
         page.setPadding(dp(16), dp(8), dp(16), 0)
         val header = page.put(row())
-        header.put(label(author?.let { "@$it" } ?: "다운로드 기록", 22, bold = true).apply { isAccessibilityHeading = true },
+        header.put(label(author?.let { "@$it" } ?: "다운로드 기록", 26, bold = true).apply { isAccessibilityHeading = true },
             width = 0, weight = 1f)
+        val layoutSwitch = header.put(layoutToggle(compact) { }, width = dp(44), height = dp(44))
+        layoutSwitch.setOnClickListener {
+            val first = grid.firstVisiblePosition.coerceAtLeast(0)
+            compact = !compact
+            preferences.edit().putBoolean("grid", compact).apply()
+            layoutSwitch.contentDescription = if (compact) "목록 보기" else "격자 보기"
+            layoutSwitch.setImageResource(if (compact) R.drawable.nav_list else R.drawable.nav_grid)
+            grid.numColumns = if (compact) maxOf(4, resources.configuration.screenWidthDp / 100) else 1
+            grid.verticalSpacing = if (compact) dp(4) else 1
+            adapter.notifyDataSetChanged()
+            grid.setSelection(first)
+        }
         header.put(action("닫기") { finish() }, width = ViewGroup.LayoutParams.WRAP_CONTENT)
         val tabs = page.put(row(), top = 8)
         filters.forEachIndexed { index, name ->
@@ -82,9 +90,9 @@ class GalleryActivity : ThemedActivity() {
             gravity = Gravity.CENTER
         }
         grid = page.put(GridView(this).apply {
-            numColumns = maxOf(4, resources.configuration.screenWidthDp / 100)
-            horizontalSpacing = dp(6)
-            verticalSpacing = dp(6)
+            numColumns = if (compact) maxOf(4, resources.configuration.screenWidthDp / 100) else 1
+            horizontalSpacing = dp(4)
+            verticalSpacing = if (compact) dp(4) else 1
             stretchMode = GridView.STRETCH_COLUMN_WIDTH
             isVerticalScrollBarEnabled = false
             setPadding(0, 0, 0, dp(24))
@@ -96,6 +104,13 @@ class GalleryActivity : ThemedActivity() {
                 true
             }
         }, height = 0, weight = 1f)
+        root.put(navigation(1) { tab ->
+            when (tab) {
+                0 -> finish()
+                1 -> grid.smoothScrollToPosition(0)
+                2 -> { setResult(SHOW_SETTINGS); finish() }
+            }
+        })
         setContentView(root)
         styleFilters()
     }
@@ -152,14 +167,14 @@ class GalleryActivity : ThemedActivity() {
     private fun styleFilters() {
         buttons.forEachIndexed { index, button ->
             val active = filter == index
-            val fill = if (active) R.color.ink else R.color.surface
+            val fill = if (active) R.color.soft else R.color.surface
             button.isSelected = active
-            button.setTextColor(getColor(if (active) R.color.page else R.color.ink))
+            button.setTextColor(getColor(if (active) R.color.active_text else R.color.muted))
             button.background = android.graphics.drawable.StateListDrawable().apply {
-                addState(intArrayOf(android.R.attr.state_pressed), box(24, fill, R.color.accent, 3))
-                addState(intArrayOf(android.R.attr.state_focused), box(24, fill, R.color.accent, 3))
-                addState(intArrayOf(android.R.attr.state_hovered), box(24, fill, R.color.accent))
-                addState(intArrayOf(), box(24, fill, if (active) fill else R.color.line))
+                addState(intArrayOf(android.R.attr.state_pressed), box(12, fill, R.color.accent, 3))
+                addState(intArrayOf(android.R.attr.state_focused), box(12, fill, R.color.accent, 3))
+                addState(intArrayOf(android.R.attr.state_hovered), box(12, fill, R.color.accent))
+                addState(intArrayOf(), box(12, fill, if (active) fill else R.color.line))
             }
         }
     }
@@ -177,7 +192,7 @@ class GalleryActivity : ThemedActivity() {
             else -> filtered
         }
         val previous = mutableMapOf<Uri, Point>()
-        if (animate && ValueAnimator.areAnimatorsEnabled()) {
+        if (compact && animate && ValueAnimator.areAnimatorsEnabled()) {
             for (i in 0 until grid.childCount) {
                 val uri = adapter.items.getOrNull(grid.firstVisiblePosition + i)?.uri ?: continue
                 val tile = grid.getChildAt(i)
@@ -230,6 +245,16 @@ class GalleryActivity : ThemedActivity() {
         override fun getItem(position: Int) = items[position]
         override fun getItemId(position: Int) = position.toLong()
         override fun getView(position: Int, recycled: View?, parent: ViewGroup): View {
+            if (!compact) {
+                val row = recycled as? SavedRow ?: SavedRow(this@GalleryActivity, thumbnails)
+                row.animate().cancel()
+                row.translationX = 0f
+                row.translationY = 0f
+                row.scaleX = 1f
+                row.scaleY = 1f
+                row.bind(items[position])
+                return row
+            }
             val tile = recycled as? GalleryTile ?: GalleryTile(this@GalleryActivity, thumbnails)
             tile.animate().cancel()
             tile.translationX = 0f
