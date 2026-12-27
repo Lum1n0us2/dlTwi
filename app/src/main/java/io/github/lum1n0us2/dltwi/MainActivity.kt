@@ -43,7 +43,7 @@ class MainActivity : ThemedActivity() {
     private lateinit var add: ImageButton
     private lateinit var spinner: ProgressBar
     private val deadline = Runnable {
-        failed("응답이 늦어 조회를 멈췄어요. 로그인이 필요한 글은 X 계정을 확인하세요.")
+        failed(reader?.timeoutMessage ?: "미디어 조회 시간이 지났어요. 인터넷 연결을 확인하고 다시 찾아보세요.")
     }
     private val workers = Executors.newFixedThreadPool(4)
     private val library by lazy { (application as DlTwi).library }
@@ -287,6 +287,8 @@ class MainActivity : ThemedActivity() {
             width = dp(20), height = dp(20))
         spinner.visibility = View.GONE
         status = feedback.put(label("", 14, R.color.muted), top = 12, width = 0, weight = 1f)
+        // Use the system font's natural metrics, including taller Korean glyphs.
+        status.setLineSpacing(dp(2).toFloat(), 1f)
         status.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         status.visibility = View.GONE
         results = form.put(column())
@@ -417,11 +419,12 @@ class MainActivity : ThemedActivity() {
         web.isFocusableInTouchMode = false
         web.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         web.isSaveEnabled = false
-        web.alpha = 0f
+        // A transparent WebView can stop producing frames. The opaque native page above
+        // this view already hides it and the reader never accepts input.
         web.setOnTouchListener { _, _ -> true }
         host.addView(web, 0)
         val own = request
-        reader = XReader(session, id, url, {}, blocked = { reason ->
+        reader = XReader(session, id, url, { if (own == request) message(it) }, blocked = { reason ->
             page.post { if (own == request) failed(reason) }
         }) { media ->
             page.post {
@@ -449,7 +452,7 @@ class MainActivity : ThemedActivity() {
             pendingId = Links.id(url)
             startActivityForResult(Intent(this, XWebActivity::class.java)
                 .putExtra("id", pendingId).putExtra("url", url), XWebActivity.POST)
-        })
+        }, top = 12)
         if (prefs.getBoolean("publicMedia", true)) results.put(action("공개 링크로 다시 조회") {
             val id = Links.id(link.text.toString()) ?: return@action
             AlertDialog.Builder(this).setTitle("공개 게시물인가요?")

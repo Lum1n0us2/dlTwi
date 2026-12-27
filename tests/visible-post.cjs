@@ -46,3 +46,39 @@ assert.equal(scan(), null)
 document.body.innerHTML = post(stamp + '<p>Not available</p>')
 assert.equal(scan().media.length, 0)
 console.log("Visible post tests passed")
+
+// The status detail view may have an unlinked timestamp, or a quoted timestamp first.
+const quoted = '<div data-testid="quoteTweet">' + stamp.replace('42','51') + movie + '</div>'
+const url = 'https://pbs.twimg.com/media/one.jpg'
+const thumb = 'https://pbs.twimg.com/ext_tw_video_thumb/123/pu/img/x.jpg'
+const direct = 'https://video.twimg.com/ext_tw_video/123/pu/vid/avc1/640x360/foo.mp4?tag=1'
+const cases = []
+const check = (name, body, expected) => {
+  document.body.innerHTML = body
+  for (const v of document.querySelectorAll('video')) v.poster = v.getAttribute('poster') || ''
+  const actual = scan()
+  cases.push([name, actual?.media?.map(m => m.type).join(',') ?? 'none', expected])
+  return actual
+}
+check('quoted time before own permalink', post(quoted + stamp + photo), 'photo')
+check('linked photo, no timestamp anchor', post('<time></time>' + photo), 'photo')
+check('matching permalink after warning is dismissed', post(stamp + '<div style="filter:blur(0px)">' + photo + '</div>'), 'photo')
+check('explicit status media inside role link', post(stamp + '<div role="link">' + photo + '</div>'), 'photo')
+check('siblings with newer tweet container', '<div data-testid="tweet">' + stamp + photo + '</div>', 'photo')
+check('unrelated quote alone', post(stamp + quoted), '')
+check('wrong timestamp', post(stamp.replace('42','43') + photo), 'none')
+check('still blurred', post(stamp + '<div style="filter:blur(12px)">' + photo + '</div>'), '')
+check('nested reply', post(stamp + post(stamp.replace('42','41') + movie)), '')
+check('unrelated video in another role link', post(stamp + '<div role="link">' + movie + '</div>'), '')
+const posterOnly = '<div data-testid="videoComponent"><img src="' + thumb + '"></div>'
+check('poster without player tag', post(stamp + posterOnly), 'video')
+const mixed = post(stamp + photo + '<div data-testid="videoComponent"><img src="' + thumb +
+  '"><div data-testid="videoPlayer"><video src="blob:opaque"></video></div></div>')
+page.performance = {getEntriesByType: () => [{name: direct}, {name: direct.replace('/123/', '/45/')}]}
+const clip = check('one video in nested wrappers', mixed, 'photo,video')
+const warnings = check('unconfirmed warning', post(stamp + '<div data-testid="sensitiveMediaWarning"><button>Show</button></div>' + photo), '')
+const broken = cases.filter(([,actual,expected]) => actual !== expected)
+assert.deepEqual(broken, [])
+assert.equal(warnings.state, 'warning')
+assert.deepEqual([...clip.media[1].streams], [direct])
+console.log('Session media regression cases passed:', cases.length)

@@ -1,61 +1,127 @@
-// Only inspect the requested status while its X page is visible.
+// Executed only on the requested X status. Return visible media, never account data.
 (function (id) {
   'use strict'
-  const path = /^\/([a-z0-9_]{1,15}|i\/web)\/status\/([1-9][0-9]{0,19})(?:\/(?:video|photo)\/[1-4])?\/?$/i
+  const site = /^https:\/\/(?:(?:www|mobile)\.)?(?:x|twitter)\.com$/
+  const path = /^\/([a-z0-9_]{1,15}|i\/web)\/status\/([1-9][0-9]{0,19})(?:\/(video|photo)\/[1-4])?\/?$/i
   const target = location.pathname.match(path)
-  if (!target || target[2] !== id || !/^https:\/\/(www\.|mobile\.)?x\.com$/.test(location.origin)) return null
+  if (!target || target[2] !== id || !site.test(location.origin)) return null
 
-  const match = link => {
+  const container = 'article,[data-testid="tweet"]'
+  const playerBox = '[data-testid="videoComponent"],[data-testid="videoPlayer"]'
+  const excluded = '[data-testid="quoteTweet"],[data-testid="card.wrapper"],[data-testid="tweetText"]'
+  const page = location.origin + location.pathname
+  function status(link) {
     if (!link) return null
-    const url = new URL(link.getAttribute('href'), location.origin)
-    const status = url.origin === location.origin && url.pathname.match(path)
-    return status && status[2] === id ? status[1] : null
+    try {
+      const url = new URL(link.getAttribute('href'), location.origin)
+      return site.test(url.origin) ? url.pathname.match(path) : null
+    } catch (_) { return null }
   }
-  const shown = node => {
-    if (!node.getClientRects().length) return false
-    for (let el = node; el && el.tagName !== 'ARTICLE'; el = el.parentElement) {
-      const style = getComputedStyle(el)
-      if (el.hidden || style.visibility === 'hidden' || style.display === 'none' ||
-          style.opacity === '0' || style.filter.includes('blur(')) return false
+  function blurred(el) {
+    const filter = getComputedStyle(el).filter || ''
+    // X can leave a zero-radius filter in place after the viewer confirms a warning.
+    return /blur\(/i.test(filter.replace(/blur\(\s*0(?:\.0+)?(?:px|em|rem)?\s*\)/gi, ''))
+  }
+  function shown(el) {
+    if (!el || !el.getClientRects().length) return false
+    for (let node = el; node; node = node.parentElement) {
+      const style = getComputedStyle(node)
+      if (node.hidden || style.visibility === 'hidden' || style.display === 'none' ||
+          style.opacity === '0' || blurred(node)) return false
     }
     return true
   }
-  for (const article of document.querySelectorAll('article[data-testid="tweet"]')) {
-    const clock = article.querySelector('a[href] time')
-    const author = clock && match(clock.closest('a[href]'))
-    if (!author || !shown(article)) continue
+  function belongs(el, article) {
+    if (el.closest(container) !== article || el.closest(excluded)) return false
+    const link = el.closest('a[href]')
+    if (link && status(link)?.[2] !== id) return false
+    const nested = el.closest('[role="link"]')
+    return !nested || nested === article || nested.tagName === 'A' || !article.contains(nested) ||
+      !!status(link)?.[3]
+  }
+  function imageURL(el) {
+    return el?.currentSrc || el?.getAttribute('src') || el?.src || ''
+  }
+  const posterPath = /^https:\/\/pbs\.twimg\.com\/(?:(ext_tw_video|amplify_video)_thumb\/(\d+)\/|tweet_video_thumb\/([a-zA-Z0-9_-]+)\.)/
+  function streams(poster) {
+    const key = poster.match(posterPath)
+    if (!key || typeof performance === 'undefined' || !performance.getEntriesByType) return []
+    const prefix = 'https://video.twimg.com/' + (key[3] ? 'tweet_video/' + key[3] + '.' : key[1] + '/' + key[2] + '/')
+    return performance.getEntriesByType('resource').map(e => e.name)
+      .filter(url => url.startsWith(prefix) && /(?:\/pl\/[^/?]+\.m3u8|\.mp4)(?:\?|$)/i.test(url))
+      .slice(-8)
+  }
+  function readMovie(wrapper) {
+    const player = wrapper.tagName === 'VIDEO' ? wrapper : wrapper.querySelector('video')
+    if (player && !shown(player)) return null
+    const thumb = wrapper.querySelector('img[src*="_thumb/"]')
+    const background = wrapper.querySelector('[style*="_thumb/"]')
+    const poster = [player?.poster, imageURL(thumb), background?.style.backgroundImage?.match(
+      /https:\/\/pbs\.twimg\.com\/[^"')]+/)?.[0]].find(url => url && posterPath.test(url)) || ''
+    const sources = [player?.currentSrc, player?.src, player?.getAttribute('src'),
+      ...(player?.querySelectorAll('source[src]') || [])].map(v => typeof v === 'string' ? v : v?.getAttribute('src'))
+    const url = sources.find(src => src?.startsWith('https://video.twimg.com/')) || ''
+    if (!player && !poster && !wrapper.matches('[data-testid="videoPlayer"]')) return null
+    return {type: 'video', thumbnail_url: poster, streams: streams(poster),
+      duration: Math.floor(player?.duration || 0), url}
+  }
+
+  let pending = null
+  for (const article of document.querySelectorAll(container)) {
+    if (article.closest(excluded) || article.parentElement?.closest(container) || !shown(article)) continue
+    // A detail page may use an unlinked time, or show a quote's timestamp first.
+    // Without an exact post time only accept individually linked media for this id.
+    const stamps = [...article.querySelectorAll('a[href] time')].filter(t =>
+      t.closest(container) === article && !t.closest(excluded) && shown(t))
+      .map(t => status(t.closest('a[href]'))).filter(Boolean)
+    const stamp = stamps.find(s => s[2] === id)
+    if (!stamp && stamps.length) continue
+    const proof = stamp || [...article.querySelectorAll('a[href]')].filter(a => belongs(a, article) && shown(a))
+      .map(status).find(s => s?.[2] === id && s[3])
+    if (!proof) continue
+    const author = /^i(\/web)?$/.test(proof[1]) ? '' : proof[1]
     const media = []
-    for (const el of article.querySelectorAll('img,video,[data-testid="videoPlayer"]')) {
-      if (el.closest('article') !== article || el.closest('[data-testid="quoteTweet"]')) continue
-      const linked = el.closest('a[href]')
-      if (linked && !match(linked)) continue
-      const nested = el.closest('[role="link"]')
-      if (nested && nested !== article && nested.tagName !== 'A' && article.contains(nested)) continue
-      if (!shown(el)) continue
+    const result = {page, author, media}
+    const warnings = article.querySelectorAll('[data-testid="sensitiveMediaWarning"],[data-testid="sensitiveMediaInterstitial"],[data-testid="contentWarning"]')
+    if ([...warnings].some(el => belongs(el, article) && shown(el))) {
+      pending = {...result, state: 'warning'}
+      continue
+    }
+
+    const seen = new Set()
+    let obscured = false
+    const candidates = article.querySelectorAll('img,video,' + playerBox)
+    for (const el of candidates) {
+      if (!belongs(el, article)) continue
+      const link = status(el.closest('a[href]'))
+      if (!stamp && !(link && link[2] === id && link[3])) continue
+      if (!shown(el)) {
+        for (let n = el; n && n !== article; n = n.parentElement) {
+          if (blurred(n)) { obscured = true; break }
+        }
+        continue
+      }
       if (el.tagName === 'IMG') {
-        const url = el.currentSrc || el.src || ''
+        const url = imageURL(el)
         if (!url.startsWith('https://pbs.twimg.com/media/')) continue
-        if (!linked && !el.closest('[data-testid="tweetPhoto"]')) continue
+        if (link?.[3] !== 'photo' && !el.closest('[data-testid="tweetPhoto"]')) continue
+        const key = url.split('?')[0]
+        if (seen.has(key)) continue
+        seen.add(key)
         media.push({type: 'photo', url, width: el.naturalWidth, height: el.naturalHeight})
       } else {
-        if (el.tagName === 'VIDEO' && el.closest('[data-testid="videoPlayer"]')) continue
-        const player = el.tagName === 'VIDEO' ? el : el.querySelector('video')
-        const wrapper = el.closest('[data-testid="videoComponent"]') || el
-        const poster = player?.poster || wrapper.querySelector('img[src*="_thumb/"]')?.src ||
-          wrapper.querySelector('[style*="_thumb/"]')?.style.backgroundImage?.match(/https:\/\/pbs\.twimg\.com\/[^"')]+/)?.[0] || ''
-        const src = player?.currentSrc || player?.src || ''
-        const key = poster.match(/^https:\/\/pbs\.twimg\.com\/(ext_tw_video|amplify_video)_thumb\/(\d+)\//)
-        const streams = key && typeof performance !== 'undefined'
-          ? performance.getEntriesByType('resource').map(e => e.name)
-            .filter(url => url.startsWith('https://video.twimg.com/' + key[1] + '/' + key[2] + '/') &&
-              /\/pl\/[^/]+\.m3u8(?:\?|$)/.test(url)).slice(-4)
-          : []
-        media.push({type: 'video', thumbnail_url: poster, streams, duration: Math.floor(player?.duration || 0),
-          url: src.startsWith('https://video.twimg.com/') ? src : ''})
+        const wrapper = el.closest('[data-testid="videoComponent"]') || el.closest(playerBox) || el
+        if (seen.has(wrapper) || !belongs(wrapper, article)) continue
+        const movie = readMovie(wrapper)
+        if (!movie) continue
+        seen.add(wrapper)
+        media.push(movie)
       }
       if (media.length === 4) break
     }
-    return {page: location.origin + location.pathname, author: /^i(\/web)?$/.test(author) ? '' : author, media}
+    if (media.length) return result
+    if (obscured) pending = {...result, state: 'warning'}
+    else if (!pending) pending = result
   }
-  return null
+  return pending
 })

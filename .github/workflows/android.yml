@@ -1,7 +1,7 @@
 name: Android checks
 on:
   push:
-    branches: [main]
+    branches: [main, 'fix/session-media-201']
   workflow_dispatch:
 
 permissions:
@@ -61,9 +61,58 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  session:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Build the WebView test
+        run: bash gradlew --no-daemon assembleDebug assembleDebugAndroidTest
+      - name: Check confirmed media in Android 15 WebView
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          if [ ! -w /dev/kvm ]; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
+          sdkmanager --install 'emulator' 'system-images;android-35;google_apis;x86_64' >/dev/null
+          export ANDROID_USER_HOME="$HOME/.android"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -n lumi -k 'system-images;android-35;google_apis;x86_64' -p "$ANDROID_AVD_HOME/lumi.avd" --device pixel_4 --force
+          if [ ! -f "$ANDROID_AVD_HOME/lumi.ini" ]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$ANDROID_AVD_HOME/lumi.avd" > "$ANDROID_AVD_HOME/lumi.ini"
+          fi
+          test -f "$ANDROID_AVD_HOME/lumi.avd/config.ini"
+          emulator -list-avds | grep -w lumi
+          adb start-server
+          emulator -avd lumi -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none -camera-front none > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          emu=$!
+          trap 'adb emu kill || true' EXIT
+          for i in {1..90}; do
+            if ! kill -0 "$emu"; then tail -45 "$RUNNER_TEMP/emulator.log"; exit 1; fi
+            if timeout 5 adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; then break; fi
+            sleep 2
+          done
+          adb shell getprop sys.boot_completed | grep -q 1 || { tail -45 "$RUNNER_TEMP/emulator.log"; exit 1; }
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          adb shell input keyevent 82
+          adb install app/build/outputs/apk/debug/app-debug.apk
+          adb install app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          adb shell am instrument -w io.github.lum1n0us2.lumitwitake.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/webview-test.txt"
+          grep -Eq '^OK \([1-9][0-9]* tests?\)' "$RUNNER_TEMP/webview-test.txt"
+
   sign:
-    if: github.repository == 'Lum1n0us2/dlTwi' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release LumiTwiTake 2.0.0'
-    needs: build
+    if: github.repository == 'Lum1n0us2/dlTwi' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release LumiTwiTake 2.0.1'
+    needs: [build, session]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -76,7 +125,7 @@ jobs:
           test -x "$tools/apksigner" || tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
           echo "$tools" >> "$GITHUB_PATH"
           "$tools/aapt" dump badging app-release-unsigned.apk > manifest.txt
-          grep -F "package: name='io.github.lum1n0us2.lumitwitake' versionCode='6' versionName='2.0.0'" manifest.txt
+          grep -F "package: name='io.github.lum1n0us2.lumitwitake' versionCode='7' versionName='2.0.1'" manifest.txt
           grep -F "application-label:'LumiTwiTake'" manifest.txt
           grep -F "launchable-activity: name=" manifest.txt
           "$tools/zipalign" -c 4 app-release-unsigned.apk
@@ -95,27 +144,27 @@ jobs:
           printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$store"
           unset KEYSTORE_BASE64
           export KEY_PASSWORD="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
-          apksigner sign --ks "$store" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD --out LumiTwiTake-2.0.0.apk app-release-unsigned.apk
+          apksigner sign --ks "$store" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD --out LumiTwiTake-2.0.1.apk app-release-unsigned.apk
       - name: Check signature and checksum
         run: |
-          apksigner verify --verbose --print-certs LumiTwiTake-2.0.0.apk > verification.txt
+          apksigner verify --verbose --print-certs LumiTwiTake-2.0.1.apk > verification.txt
           grep -E 'Verified using|certificate SHA-256 digest' verification.txt
           grep -Fq 'certificate SHA-256 digest: 62a23f6bc82f56db8a41540d1710ccb39791a49be426c69fe3db61ba7c9485ce' verification.txt
-          sha256sum LumiTwiTake-2.0.0.apk > SHA256SUMS.txt
+          sha256sum LumiTwiTake-2.0.1.apk > SHA256SUMS.txt
           sha256sum --check SHA256SUMS.txt
           cat SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: LumiTwiTake-2.0.0
+          name: LumiTwiTake-2.0.1
           path: |
-            LumiTwiTake-2.0.0.apk
+            LumiTwiTake-2.0.1.apk
             SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
 
   publish:
     needs: sign
-    if: github.repository == 'Lum1n0us2/dlTwi' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release LumiTwiTake 2.0.0'
+    if: github.repository == 'Lum1n0us2/dlTwi' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release LumiTwiTake 2.0.1'
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -123,7 +172,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: LumiTwiTake-2.0.0
+          name: LumiTwiTake-2.0.1
       - name: Publish verified APK and checksum
         env:
           GH_TOKEN: ${{ github.token }}
@@ -132,17 +181,17 @@ jobs:
           set -euo pipefail
           sha256sum --check SHA256SUMS.txt
           test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
-          gh api "repos/$GH_REPO/contents/docs/RELEASE-2.0.0.md?ref=$GITHUB_SHA" --jq .content | base64 --decode > release-notes.md
+          gh api "repos/$GH_REPO/contents/docs/RELEASE-2.0.1.md?ref=$GITHUB_SHA" --jq .content | base64 --decode > release-notes.md
           test -s release-notes.md
-          gh release create v2.0.0 LumiTwiTake-2.0.0.apk SHA256SUMS.txt --target "$GITHUB_SHA" --title 'LumiTwiTake 2.0.0' --notes-file release-notes.md --latest
-          gh release view v2.0.0 --json tagName,url,isDraft,isPrerelease,assets --jq '{tagName,url,isDraft,isPrerelease,files:[.assets[].name]}'
-          test "$(gh api "repos/$GH_REPO/git/ref/tags/v2.0.0" --jq .object.sha)" = "$GITHUB_SHA"
+          gh release create v2.0.1 LumiTwiTake-2.0.1.apk SHA256SUMS.txt --target "$GITHUB_SHA" --title 'LumiTwiTake 2.0.1' --notes-file release-notes.md --latest
+          gh release view v2.0.1 --json tagName,url,isDraft,isPrerelease,assets --jq '{tagName,url,isDraft,isPrerelease,files:[.assets[].name]}'
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/v2.0.1" --jq .object.sha)" = "$GITHUB_SHA"
       - name: Verify public release downloads
         run: |
           set -euo pipefail
           mkdir verify
-          for f in LumiTwiTake-2.0.0.apk SHA256SUMS.txt; do
-            curl --fail --silent --show-error --location --retry 5 --retry-delay 4 --retry-all-errors "https://github.com/Lum1n0us2/dlTwi/releases/download/v2.0.0/$f" -o "verify/$f"
+          for f in LumiTwiTake-2.0.1.apk SHA256SUMS.txt; do
+            curl --fail --silent --show-error --location --retry 5 --retry-delay 4 --retry-all-errors "https://github.com/Lum1n0us2/dlTwi/releases/download/v2.0.1/$f" -o "verify/$f"
             cmp "$f" "verify/$f"
           done
           cd verify
@@ -150,5 +199,5 @@ jobs:
           cat SHA256SUMS.txt
           tools="$ANDROID_HOME/build-tools/35.0.0"
           test -x "$tools/apksigner" || tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
-          "$tools/apksigner" verify --verbose --print-certs LumiTwiTake-2.0.0.apk | grep -E 'Verified using|certificate SHA-256 digest'
-          stat -c 'APK size %s' LumiTwiTake-2.0.0.apk
+          "$tools/apksigner" verify --verbose --print-certs LumiTwiTake-2.0.1.apk | grep -E 'Verified using|certificate SHA-256 digest'
+          stat -c 'APK size %s' LumiTwiTake-2.0.1.apk

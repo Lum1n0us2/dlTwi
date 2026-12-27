@@ -51,12 +51,22 @@ object XPage {
             if (playable(src) && (identity == null || identity == key(src))) links.add(src)
             val streams = entry.remove("streams") as? JSONArray
             if (identity != null && Links.allowed(poster, "pbs.twimg.com")) {
-                val extra = (0 until minOf(4, streams?.length() ?: 0)).map { streams!!.optString(it) }
+                val extra = (0 until minOf(8, streams?.length() ?: 0)).map { streams!!.optString(it) }
                 links.addAll((resources + extra).filter { playable(it) && key(it) == identity }.takeLast(8))
             }
             entry.put("links", JSONArray(links.toList()))
         }
         return data.toString().also { require(it.length < 120000) }
+    }
+
+    internal fun identities(media: JSONArray): List<String> = (0 until media.length()).map { index ->
+        val item = media.getJSONObject(index)
+        if (item.optString("type") == "photo") {
+            "photo:" + item.optString("url").substringBefore('?')
+        } else {
+            val url = item.optJSONArray("links")?.optString(0).orEmpty()
+            "video:" + (key(url) ?: url.substringBefore('?'))
+        }
     }
 
     fun resolve(id: String, json: String, fetch: (String) -> String = Network::metadata): Post {

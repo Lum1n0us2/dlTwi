@@ -32,7 +32,18 @@ internal class XReader(
     private var active = false
     var clearing = false
     private var attempts = 0
-    private var previous: String? = null
+    // Keep only the last scan state. A delay is not evidence that the session expired.
+    private enum class Waiting(val message: String) {
+        PAGE("X에서 게시물을 확인하지 못했어요. 원문에서 직접 확인을 눌러 주세요."),
+        EMPTY("게시물을 열었지만 표시된 사진이나 영상을 찾지 못했어요."),
+        WARNING("X에서 미디어를 가리고 있어요. 원문에서 직접 확인을 누른 뒤 X의 보기 버튼을 눌러 주세요."),
+        VIDEO("영상 주소를 기다리고 있어요. 원문에서 영상을 재생한 뒤 다시 찾기를 눌러 주세요."),
+        READING("미디어 정보를 읽는 중에 시간이 지났어요. 다시 찾기를 눌러 주세요.")
+    }
+    private var waiting = Waiting.PAGE
+    private var repeatCount = 0
+    private var previous: List<String>? = null
+    val timeoutMessage get() = waiting.message
     private val scan = Runnable { readPost(false) }
     private val script by lazy { browser.context.assets.open("visible-post.js").bufferedReader().use { it.readText() } }
 
@@ -133,6 +144,8 @@ internal class XReader(
         generation++
         browser.removeCallbacks(scan)
         previous = null
+        waiting = Waiting.PAGE
+        repeatCount = 0
         attempts = 0
     }
 
@@ -142,6 +155,27 @@ internal class XReader(
         browser.postDelayed(scan, 700L)
     }
 
+    private fun retry(reason: Waiting, manual: Boolean) {
+        previous = null
+        repeatCount = if (waiting == reason) repeatCount + 1 else 1
+        waiting = reason
+        if (blocked != null && reason == Waiting.WARNING && repeatCount >= 3) {
+            blocked.invoke(reason.message)
+            return
+        }
+        if (manual || repeatCount == 3 || attempts == 12) {
+            if (blocked == null) {
+                notice(when (reason) {
+                    Waiting.WARNING -> "X에서 보기를 눌러 미디어를 표시한 뒤 다시 찾기를 눌러 주세요."
+                    Waiting.PAGE -> "이 글을 확인하지 못했어요. 게시물이 보이면 다시 찾기를 눌러 주세요."
+                    else -> reason.message
+                })
+            } else if (reason == Waiting.VIDEO) notice("게시물에서 영상 주소를 확인하고 있어요.")
+        }
+        // The user's Show or Play action can finish after a manual scan.
+        schedule()
+    }
+
     fun readPost(manual: Boolean) {
         if (!active || managing || disposed || clearing) return
         browser.removeCallbacks(scan)
@@ -149,23 +183,28 @@ internal class XReader(
             notice("로그인한 다음 원문 열기를 눌러 주세요.")
             return
         }
-        if (!manual) attempts++
+        if (manual) attempts = 0 else attempts++
         val before = ++generation
         browser.evaluateJavascript(script + "('$id')") { value ->
             if (!active || disposed || before != generation || !XPage.matches(browser.url.orEmpty(), id))
                 return@evaluateJavascript
             val data = runCatching { JSONObject(value) }.getOrNull()
-            val media = data?.optJSONArray("media")
-            if (data == null || media == null || media.length() !in 1..4) {
-                previous = null
-                if (manual || attempts >= 12)
-                    notice("사진이나 영상이 보이지 않으면 로그인과 팔로우 승인 여부를 확인하세요.")
-                if (!manual) schedule()
+            if (data == null || !XPage.matches(data.optString("page"), id)) {
+                retry(Waiting.PAGE, manual)
+                return@evaluateJavascript
+            }
+            if (data.optString("state") == "warning") {
+                retry(Waiting.WARNING, manual)
+                return@evaluateJavascript
+            }
+            val media = data.optJSONArray("media")
+            if (media == null || media.length() !in 1..4) {
+                retry(Waiting.EMPTY, manual)
                 return@evaluateJavascript
             }
             val result = runCatching { XPage.attach(id, data, videos) }.getOrNull()
             if (result == null) {
-                notice("원문을 다시 열어 주세요.")
+                retry(Waiting.READING, manual)
                 return@evaluateJavascript
             }
             val missing = (0 until media.length()).count { i ->
@@ -176,19 +215,22 @@ internal class XReader(
                 found(result)
             }
             if (missing == 0) {
-                if (manual || previous == result) done()
+                // Metadata (duration, query parameters, new renditions) changes during playback.
+                // Compare media identities, then hand off the most recent URLs.
+                val identities = XPage.identities(media)
+                if (manual || previous == identities) done()
                 else {
-                    previous = result
+                    waiting = Waiting.READING
+                    repeatCount = 0
+                    previous = identities
                     schedule()
                 }
             } else if (!manual || missing == media.length()) {
-                previous = null
-                notice("원문에서 영상을 재생해 주세요. 찾지 못하면 다시 찾기를 누르세요.")
-                if (!manual) schedule()
+                retry(Waiting.VIDEO, manual)
             } else AlertDialog.Builder(browser.context).setTitle("아직 읽지 못한 영상이 " + missing + "개 있어요")
                 .setMessage("각 영상을 한 번씩 재생하고 다시 찾거나, 지금 보이는 파일만 선택할 수 있어요.")
                 .setPositiveButton("찾은 파일 보기") { _, _ -> done() }
-                .setNegativeButton("돌아가기", null).show()
+                .setNegativeButton("돌아가기", null).setOnCancelListener { schedule() }.show()
         }
     }
 

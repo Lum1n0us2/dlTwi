@@ -237,7 +237,10 @@ class ScreenTest {
         click("미디어 찾기")
         awaitView { views().any { it is android.webkit.WebView } }
         val view = views().filterIsInstance<android.webkit.WebView>().single()
-        assertEquals(0f, view.alpha, 0f)
+        val layers = view.parent as ViewGroup
+        assertEquals(0, layers.indexOfChild(view))
+        assertTrue(layers.getChildAt(1).isOpaque)
+        assertFalse(view.isFocusable)
         assertNull(shadowOf(activity).nextStartedActivity)
         assertEquals("https://x.com/alice/status/42", shadowOf(view).lastLoadedUrl)
         view.webViewClient.onPageFinished(view, "https://x.com/alice/status/42")
