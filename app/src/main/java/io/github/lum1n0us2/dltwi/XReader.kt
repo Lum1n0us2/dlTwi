@@ -36,8 +36,8 @@ internal class XReader(
     private enum class Waiting(val message: String) {
         PAGE("X에서 게시물을 확인하지 못했어요. 원문에서 직접 확인을 눌러 주세요."),
         EMPTY("게시물을 열었지만 표시된 사진이나 영상을 찾지 못했어요."),
-        WARNING("X에서 미디어를 가리고 있어요. 원문에서 직접 확인을 누른 뒤 X의 보기 버튼을 눌러 주세요."),
-        VIDEO("영상 주소를 기다리고 있어요. 원문에서 영상을 재생한 뒤 다시 찾기를 눌러 주세요."),
+        WARNING("X에서 미디어를 가리고 있어요. 원문을 열고 ‘보기’를 눌러 주세요."),
+        VIDEO("영상의 재생 주소를 찾지 못했어요. 원문에서 재생한 뒤 다시 찾기를 눌러 주세요."),
         READING("미디어 정보를 읽는 중에 시간이 지났어요. 다시 찾기를 눌러 주세요.")
     }
     private var waiting = Waiting.PAGE
@@ -166,7 +166,7 @@ internal class XReader(
         if (manual || repeatCount == 3 || attempts == 12) {
             if (blocked == null) {
                 notice(when (reason) {
-                    Waiting.WARNING -> "X에서 보기를 눌러 미디어를 표시한 뒤 다시 찾기를 눌러 주세요."
+                    Waiting.WARNING -> "X에서 보기를 눌러 주세요. 사진과 영상이 표시되면 자동으로 다시 찾아요."
                     Waiting.PAGE -> "이 글을 확인하지 못했어요. 게시물이 보이면 다시 찾기를 눌러 주세요."
                     else -> reason.message
                 })

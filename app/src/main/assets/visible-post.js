@@ -43,6 +43,9 @@
   function imageURL(el) {
     return el?.currentSrc || el?.getAttribute('src') || el?.src || ''
   }
+  function backgroundURL(el) {
+    return el?.style.backgroundImage?.match(/https:\/\/pbs\.twimg\.com\/[^"')]+/)?.[0] || ''
+  }
   const posterPath = /^https:\/\/pbs\.twimg\.com\/(?:(ext_tw_video|amplify_video)_thumb\/(\d+)\/|tweet_video_thumb\/([a-zA-Z0-9_-]+)\.)/
   function streams(poster) {
     const key = poster.match(posterPath)
@@ -58,8 +61,8 @@
     const thumb = wrapper.querySelector('img[src*="_thumb/"]')
     const background = wrapper.querySelector('[style*="_thumb/"]')
     if (thumb && !player && !shown(thumb)) return null
-    const poster = [player?.poster, shown(thumb) && imageURL(thumb), background?.style.backgroundImage?.match(
-      /https:\/\/pbs\.twimg\.com\/[^"')]+/)?.[0]].find(url => url && posterPath.test(url)) || ''
+    const poster = [player?.poster, shown(thumb) && imageURL(thumb), shown(background) && backgroundURL(background)]
+      .find(url => url && posterPath.test(url)) || ''
     const sources = [player?.currentSrc, player?.src, player?.getAttribute('src'),
       ...(player?.querySelectorAll('source[src]') || [])].map(v => typeof v === 'string' ? v : v?.getAttribute('src'))
     const url = sources.find(src => src?.startsWith('https://video.twimg.com/')) || ''
@@ -72,33 +75,35 @@
   for (const article of document.querySelectorAll(container)) {
     if (article.closest(excluded) || article.parentElement?.closest(container) || !shown(article)) continue
     // A detail page may use an unlinked time, or show a quote's timestamp first.
-    // Without an exact post time only accept individually linked media for this id.
+    // Without an exact self-link, only accept individually linked media for this id.
     const stamps = [...article.querySelectorAll('a[href] time')].filter(t =>
       t.closest(container) === article && !t.closest(excluded) && shown(t))
       .map(t => status(t.closest('a[href]'))).filter(Boolean)
-    // Some detail views put the only self-link on the view count.
-    const views = [...article.querySelectorAll('a[href*="/analytics"]')].filter(a =>
-      belongs(a, article) && shown(a)).map(a => status(a, true)).find(s => s?.[2] === id)
-    const stamp = stamps.find(s => s[2] === id) || views
-    if (!stamp && stamps.length) continue
-    // A warning can blur the link itself. Use it only to identify the requested
-    // post. The warning and visibility checks below still gate every media URL.
-    const proof = stamp || [...article.querySelectorAll('a[href]')].filter(a =>
+    // A detail view can put its only permalink on the view count. A warning can
+    // blur a link. Match its post number here and check visibility separately.
+    const selfLinks = [...article.querySelectorAll('a[href]')].filter(a =>
       belongs(a, article) && a.getClientRects().length)
-      .map(a => status(a)).find(s => s?.[2] === id && s[3])
+      .map(a => status(a, true)).filter(s => s?.[2] === id)
+    const stamp = stamps.find(s => s[2] === id) || selfLinks.find(s => !s[3])
+    if (!stamp && stamps.length) continue
+    const proof = stamp || selfLinks.find(s => s[3])
     if (!proof) continue
     const author = /^i(\/web)?$/.test(proof[1]) ? '' : proof[1]
     const media = []
     const result = {page, author, media}
     const warnings = article.querySelectorAll('[data-testid="sensitiveMediaWarning"],[data-testid="sensitiveMediaInterstitial"],[data-testid="contentWarning"]')
-    if ([...warnings].some(el => belongs(el, article) && shown(el))) {
+    const show = [...article.querySelectorAll('button,[role="button"]')].some(button =>
+      belongs(button, article) && shown(button) &&
+      /^(?:보기|표시|콘텐츠 보기|미디어 보기|민감한 콘텐츠 보기|show|show media|view content)$/i.test(
+        (button.getAttribute('aria-label') || button.textContent).trim()))
+    if (show || [...warnings].some(el => belongs(el, article) && shown(el))) {
       pending = {...result, state: 'warning'}
       continue
     }
 
     const seen = new Set()
     let obscured = false
-    const candidates = article.querySelectorAll('img,video,' + playerBox)
+    const candidates = article.querySelectorAll('img,video,[data-testid="tweetPhoto"] [style*="/media/"],' + playerBox)
     for (const el of candidates) {
       if (!belongs(el, article)) continue
       const link = status(el.closest('a[href]'))
@@ -111,8 +116,10 @@
       }
       const isThumb = el.tagName === 'IMG' && posterPath.test(imageURL(el)) &&
         el.closest('[data-testid="tweetPhoto"]')
-      if (el.tagName === 'IMG' && !isThumb) {
-        const url = imageURL(el)
+      const background = el.tagName !== 'IMG' && el.tagName !== 'VIDEO' &&
+        el.closest('[data-testid="tweetPhoto"]') && backgroundURL(el)
+      if (background || (el.tagName === 'IMG' && !isThumb)) {
+        const url = background || imageURL(el)
         if (!url.startsWith('https://pbs.twimg.com/media/')) continue
         if (link?.[3] !== 'photo' && !el.closest('[data-testid="tweetPhoto"]')) continue
         const key = url.split('?')[0]

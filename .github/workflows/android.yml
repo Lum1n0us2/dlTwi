@@ -1,7 +1,7 @@
 name: Android checks
 on:
   push:
-    branches: [main, 'fix/session-media-201']
+    branches: [main]
   workflow_dispatch:
 
 permissions:

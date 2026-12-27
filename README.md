@@ -2,7 +2,7 @@
 
 X(트위터)에서 공유한 사진과 동영상을 저장하고, 기기에 받은 파일을 다시 볼 수 있는 한국어 Android 앱입니다. Android 10 이상에서 사용할 수 있습니다.
 
-[2.0.0 APK 다운로드](https://github.com/Lum1n0us2/dlTwi/releases/download/v2.0.0/LumiTwiTake-2.0.0.apk) · [릴리스와 체크섬](https://github.com/Lum1n0us2/dlTwi/releases/tag/v2.0.0) · [구버전과 기능 비교](docs/analysis.md) · [테스트 기록](docs/quality.md)
+[2.0.1 APK 다운로드](https://github.com/Lum1n0us2/dlTwi/releases/download/v2.0.1/LumiTwiTake-2.0.1.apk) · [릴리스와 체크섬](https://github.com/Lum1n0us2/dlTwi/releases/tag/v2.0.1) · [구버전과 기능 비교](docs/analysis.md) · [테스트 기록](docs/quality.md)
 
 **dlTwi를 쓰던 경우** 새 패키지 `io.github.lum1n0us2.lumitwitake`가 별도로 설치됩니다. 이전 앱과 저장 파일은 그대로 남습니다. 로그인과 기록은 자동으로 옮겨지지 않습니다. 새 파일은 `Download/LumiTwiTake`에 저장됩니다.
 
@@ -30,8 +30,9 @@ Android 15 테스트 화면입니다. 예시 기록과 [풍경 사진](https://u
 
 - Android 시스템 WebView가 여러 프로필을 지원하면 **X 계정 → 계정 1 ▾**에서 3개까지 선택해 각각 로그인할 수 있습니다. 마지막으로 고른 프로필을 다음 조회에도 사용합니다. WebView의 로그인 정보는 프로필마다 분리되고 다운로드 기록과 저장 폴더는 공통입니다.
 - **로그아웃 → 지우기**를 누르면 선택한 프로필의 웹 로그인 정보와 캐시를 지웁니다. 다운로드한 파일과 기록은 남습니다.
+- X의 민감한 콘텐츠 안내가 남아 있으면 **원문에서 직접 확인**을 누르고 X에서 **보기**를 선택하세요. 같은 화면에서 미디어를 다시 찾습니다. 영상 주소가 없으면 영상을 한 번 재생한 뒤 **다시 찾기**를 누르세요. 이때 재로그인하거나 공개 링크로 보낼 필요가 없습니다.
 - 조회 시간이 초과되면 먼저 인터넷 연결을 확인하고 **다시 찾기**를 누르세요.
-- 본인 글이나 팔로우 승인을 받은 계정 등 X에서 현재 계정으로 볼 수 있는 글만 지원합니다. 로그인 화면은 직접 열 때 표시합니다. 원문에서 재생해야 확인되는 영상은 조회 실패 뒤 **원문에서 직접 확인**에서 재생하고 **다시 찾기**를 누르세요.
+- 본인 글이나 팔로우 승인을 받은 계정 등 X에서 현재 계정으로 볼 수 있는 글만 지원합니다. 로그인 화면은 직접 열 때 표시합니다.
 
 저장할 권한이 있는 파일만 이용하세요. 비공개 글에서 저장한 파일도 기기의 일반 다운로드 폴더에 들어가며 갤러리와 백업 앱에 표시될 수 있습니다.
 
@@ -60,7 +61,7 @@ JDK 21, Android SDK Platform 35와 Build Tools 35.0.0을 설치하고 `ANDROID_H
 ```
 
 - 개발용 APK는 `app/build/outputs/apk/debug/`에 생성됩니다.
-- 로컬 배포본은 `app/build/outputs/apk/release/app-release-unsigned.apk`에 생성됩니다. 설치 전에 서명해야 합니다. GitHub Actions의 2.0.0 서명 단계에서는 저장소의 `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` 시크릿을 사용합니다. 업데이트에는 같은 서명 키와 더 큰 `versionCode`가 필요합니다.
+- 로컬 배포본은 `app/build/outputs/apk/release/app-release-unsigned.apk`에 생성됩니다. 설치 전에 서명해야 합니다. GitHub Actions의 2.0.1 서명 단계에서는 저장소의 `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD` 시크릿을 사용합니다. 업데이트에는 같은 서명 키와 더 큰 `versionCode`가 필요합니다.
 - 테스트는 기본적으로 실제 게시물에 접속하지 않습니다. 공개 영상으로 확인할 때는 저장 경로를 지정합니다.
 - 원문 선택 로직은 Node.js와 linkedom 0.18.12로 검증할 수 있습니다. 아래 명령은 테스트용 임시 디렉터리에만 의존성을 설치합니다.
 

@@ -45,7 +45,7 @@ document.body.innerHTML = post(stamp.replace("42", "41") + photo)
 assert.equal(scan(), null)
 document.body.innerHTML = post(stamp + '<p>Not available</p>')
 assert.equal(scan().media.length, 0)
-console.log("Visible post tests passed")
+// The cases below extend the original status and visibility checks.
 
 // The status detail view may have an unlinked timestamp, or a quoted timestamp first.
 const quoted = '<div data-testid="quoteTweet">' + stamp.replace('42','51') + movie + '</div>'
@@ -96,6 +96,14 @@ const beforeShow = check('warning over self link, unlinked time', post('<time>To
 assert.equal(beforeShow?.state, 'warning')
 check('confirmation over self link, unlinked time', post('<time>Today</time>' +
   '<div role="link" style="filter:blur(0px)">' + photo + '</div>'), 'photo')
+const cssPhoto = '<div data-testid="tweetPhoto"><div style="background-image:url(https://pbs.twimg.com/media/css?format=jpg)"></div></div>'
+check('visible image background', post(stamp + cssPhoto), 'photo')
+check('blurred image background', post(stamp + '<div style="filter:blur(15px)">' + cssPhoto + '</div>'), '')
+check('not a tweet image', post(stamp + cssPhoto.replace('tweetPhoto','profileBanner')), '')
+check('unlinked time with separate self permalink', post('<a href="/alice/status/42">Today</a>' + movie), 'video')
+const warningButton = check('localized Show button over image', post(stamp + '<div role="button">보기</div>' + photo), '')
+assert.equal(warningButton?.state, 'warning')
+check('other actions do not hide the image', post(stamp + '<div role="button">답글 보기</div>' + photo), 'photo')
 const broken = cases.filter(([,actual,expected]) => actual !== expected)
 assert.deepEqual(broken, [])
 assert.equal(warnings.state, 'warning')

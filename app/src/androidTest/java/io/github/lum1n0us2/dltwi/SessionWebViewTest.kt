@@ -16,6 +16,7 @@ class SessionWebViewTest {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         val url = "https://x.com/alice/status/42"
         val photo = "https://pbs.twimg.com/media/sample?format=jpg&name=small"
+        val video = "https://video.twimg.com/ext_tw_video/123/pu/vid/640x360/clip.mp4"
         val fixture = """
             <!doctype html><html><body>
             <article data-testid="tweet">
@@ -24,6 +25,14 @@ class SessionWebViewTest {
               <div data-testid="sensitiveMediaWarning"><button id="show">Show</button></div>
               <div id="wrap" style="filter:blur(10px)" role="link">
                 <a href="/alice/status/42/photo/1"><img width="140" height="100" src="$photo"></a>
+                <a href="/alice/status/42/video/2">
+                  <div data-testid="videoPlayer">
+                    <video width="140" height="100" preload="none"
+                        poster="https://pbs.twimg.com/ext_tw_video_thumb/123/pu/img/preview.jpg">
+                      <source type="video/mp4" src="$video">
+                    </video>
+                  </div>
+                </a>
               </div>
             </article>
             <article data-testid="tweet"><a href="/other/status/88"><time>Reply</time></a>
@@ -63,7 +72,9 @@ class SessionWebViewTest {
             assertNotNull("WebView did not detect the displayed photo", json)
             val post = XPage.resolve("42", json!!) { error("No network expected") }
             assertEquals("alice", post.author)
-            assertEquals(photo.replace("small", "orig"), post.items.single().formats.single().url)
+            assertEquals(2, post.items.size)
+            assertEquals(photo.replace("small", "orig"), post.items[0].formats.single().url)
+            assertEquals(video, post.items[1].formats.single().url)
         } finally {
             runner.runOnMainSync {
                 reader?.close()
