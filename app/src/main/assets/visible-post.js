@@ -10,11 +10,12 @@
   const playerBox = '[data-testid="videoComponent"],[data-testid="videoPlayer"]'
   const excluded = '[data-testid="quoteTweet"],[data-testid="card.wrapper"],[data-testid="tweetText"]'
   const page = location.origin + location.pathname
-  function status(link) {
+  function status(link, includeViews = false) {
     if (!link) return null
     try {
       const url = new URL(link.getAttribute('href'), location.origin)
-      return site.test(url.origin) ? url.pathname.match(path) : null
+      const pathname = includeViews ? url.pathname.replace(/\/analytics\/?$/, '') : url.pathname
+      return site.test(url.origin) ? pathname.match(path) : null
     } catch (_) { return null }
   }
   function blurred(el) {
@@ -34,7 +35,7 @@
   function belongs(el, article) {
     if (el.closest(container) !== article || el.closest(excluded)) return false
     const link = el.closest('a[href]')
-    if (link && status(link)?.[2] !== id) return false
+    if (link && status(link, true)?.[2] !== id) return false
     const nested = el.closest('[role="link"]')
     return !nested || nested === article || nested.tagName === 'A' || !article.contains(nested) ||
       !!status(link)?.[3]
@@ -56,7 +57,8 @@
     if (player && !shown(player)) return null
     const thumb = wrapper.querySelector('img[src*="_thumb/"]')
     const background = wrapper.querySelector('[style*="_thumb/"]')
-    const poster = [player?.poster, imageURL(thumb), background?.style.backgroundImage?.match(
+    if (thumb && !player && !shown(thumb)) return null
+    const poster = [player?.poster, shown(thumb) && imageURL(thumb), background?.style.backgroundImage?.match(
       /https:\/\/pbs\.twimg\.com\/[^"')]+/)?.[0]].find(url => url && posterPath.test(url)) || ''
     const sources = [player?.currentSrc, player?.src, player?.getAttribute('src'),
       ...(player?.querySelectorAll('source[src]') || [])].map(v => typeof v === 'string' ? v : v?.getAttribute('src'))
@@ -74,10 +76,16 @@
     const stamps = [...article.querySelectorAll('a[href] time')].filter(t =>
       t.closest(container) === article && !t.closest(excluded) && shown(t))
       .map(t => status(t.closest('a[href]'))).filter(Boolean)
-    const stamp = stamps.find(s => s[2] === id)
+    // Some detail views put the only self-link on the view count.
+    const views = [...article.querySelectorAll('a[href*="/analytics"]')].filter(a =>
+      belongs(a, article) && shown(a)).map(a => status(a, true)).find(s => s?.[2] === id)
+    const stamp = stamps.find(s => s[2] === id) || views
     if (!stamp && stamps.length) continue
-    const proof = stamp || [...article.querySelectorAll('a[href]')].filter(a => belongs(a, article) && shown(a))
-      .map(status).find(s => s?.[2] === id && s[3])
+    // A warning can blur the link itself. Use it only to identify the requested
+    // post. The warning and visibility checks below still gate every media URL.
+    const proof = stamp || [...article.querySelectorAll('a[href]')].filter(a =>
+      belongs(a, article) && a.getClientRects().length)
+      .map(a => status(a)).find(s => s?.[2] === id && s[3])
     if (!proof) continue
     const author = /^i(\/web)?$/.test(proof[1]) ? '' : proof[1]
     const media = []
@@ -101,7 +109,9 @@
         }
         continue
       }
-      if (el.tagName === 'IMG') {
+      const isThumb = el.tagName === 'IMG' && posterPath.test(imageURL(el)) &&
+        el.closest('[data-testid="tweetPhoto"]')
+      if (el.tagName === 'IMG' && !isThumb) {
         const url = imageURL(el)
         if (!url.startsWith('https://pbs.twimg.com/media/')) continue
         if (link?.[3] !== 'photo' && !el.closest('[data-testid="tweetPhoto"]')) continue
@@ -110,7 +120,8 @@
         seen.add(key)
         media.push({type: 'photo', url, width: el.naturalWidth, height: el.naturalHeight})
       } else {
-        const wrapper = el.closest('[data-testid="videoComponent"]') || el.closest(playerBox) || el
+        const wrapper = el.closest('[data-testid="tweetPhoto"]') ||
+          el.closest('[data-testid="videoComponent"]') || el.closest(playerBox) || el
         if (seen.has(wrapper) || !belongs(wrapper, article)) continue
         const movie = readMovie(wrapper)
         if (!movie) continue

@@ -282,11 +282,72 @@ class ScreenTest {
         assertTrue(views().none { it is android.webkit.WebView })
         assertNull(shadowOf(activity).nextStartedActivity)
         text("다시 찾기")
+        text("X에서 게시물을 확인하지 못했어요. 원문에서 직접 확인을 눌러 주세요.")
+        draw("session-timeout")
         click("원문에서 직접 확인")
         val intent = shadowOf(activity).nextStartedActivityForResult
         assertEquals("123", intent.intent.getStringExtra("id"))
         assertEquals(XWebActivity.POST, intent.requestCode)
         controller.pause().stop().destroy()
+    }
+
+    @Test @Config(qualifiers = "ko-rKR-w320dp-h640dp-mdpi")
+    fun mediaWarningOffersOriginalInsteadOfLoginTimeout() {
+        val home = Robolectric.buildActivity(MainActivity::class.java).setup()
+        activity = home.get()
+        activity.getSharedPreferences("options", 0).edit().putBoolean("publicMedia", false).apply()
+        val link = "https://x.com/alice/status/42"
+        views().filterIsInstance<EditText>().single().setText(link)
+        click("미디어 찾기")
+        main.idle()
+        val web = views().filterIsInstance<android.webkit.WebView>().single()
+        web.webViewClient.onPageFinished(web, link)
+        repeat(3) {
+            main.idleFor(Duration.ofMillis(800))
+            shadowOf(web).lastEvaluatedJavascriptCallback.onReceiveValue(
+                """{"page":"$link","state":"warning","media":[]}""")
+        }
+        main.idleFor(Duration.ofMillis(100))
+        val message = views().filterIsInstance<TextView>().single { it.text.startsWith("X에서 미디어를") }
+        val open = text("원문에서 직접 확인")
+        val a = IntArray(2)
+        val b = IntArray(2)
+        message.getLocationInWindow(a)
+        open.getLocationInWindow(b)
+        draw("warning")
+        val gap = b[1] - a[1] - message.height
+        assertTrue("gap=$gap text=${a[1]}+${message.height} parent=${(message.parent as View).height} top=${message.top} " +
+            "open=${b[1]} lines=${message.lineCount} layout=${message.layout.height}", gap >= activity.dp(12))
+        assertTrue(message.lineCount >= 2)
+        assertTrue(views().none { it is android.webkit.WebView })
+        assertNull(shadowOf(activity).nextStartedActivity)
+        click("원문에서 직접 확인")
+        val intent = shadowOf(activity).nextStartedActivityForResult
+        assertEquals(link, intent.intent.getStringExtra("url"))
+        assertEquals("42", intent.intent.getStringExtra("id"))
+        home.pause().stop().destroy()
+    }
+
+    @Test fun manualScanKeepsWatchingWhenVideoStartsLate() {
+        val web = Robolectric.buildActivity(XWebActivity::class.java, Intent().putExtra("id", "42")).setup()
+        gallery = web.get()
+        val view = views().filterIsInstance<android.webkit.WebView>().single()
+        view.webViewClient.onPageFinished(view, "https://x.com/i/status/42")
+        fun body(n: Int) = """{"page":"https://x.com/alice/status/42","author":"alice",
+            "media":[{"type":"video","duration":$n,"thumbnail_url":"https://pbs.twimg.com/ext_tw_video_thumb/123/pu/img/a.jpg"}]}"""
+        click("다시 찾기")
+        shadowOf(view).lastEvaluatedJavascriptCallback.onReceiveValue(body(0))
+        assertFalse(web.get().isFinishing)
+        val url = "https://video.twimg.com/ext_tw_video/123/pu/vid/avc1/720x720/clip.mp4"
+        view.webViewClient.onLoadResource(view, url)
+        repeat(2) { index ->
+            main.idleFor(Duration.ofMillis(800))
+            shadowOf(view).lastEvaluatedJavascriptCallback.onReceiveValue(body(10 + index))
+        }
+        assertTrue(web.get().isFinishing)
+        val resolved = shadowOf(web.get()).resultIntent.getStringExtra("media")!!
+        assertEquals(url, XPage.resolve("42", resolved).items.single().formats.single().url)
+        web.pause().stop().destroy()
     }
 
     @Test fun shareGoesStraightToSelectionWithoutOpeningX() {

@@ -282,7 +282,8 @@ class MainActivity : ThemedActivity() {
             cancelQuick()
             if (screen.loading) resetResults() else lookup()
         }, top = 12)
-        val feedback = form.put(row())
+        // CENTER_VERTICAL adds a second offset for a top margin and clips the last line.
+        val feedback = form.put(row().apply { gravity = Gravity.TOP })
         spinner = feedback.put(ProgressBar(this, null, android.R.attr.progressBarStyleSmall), top = 12,
             width = dp(20), height = dp(20))
         spinner.visibility = View.GONE

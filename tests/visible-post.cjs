@@ -77,6 +77,25 @@ const mixed = post(stamp + photo + '<div data-testid="videoComponent"><img src="
 page.performance = {getEntriesByType: () => [{name: direct}, {name: direct.replace('/123/', '/45/')}]}
 const clip = check('one video in nested wrappers', mixed, 'photo,video')
 const warnings = check('unconfirmed warning', post(stamp + '<div data-testid="sensitiveMediaWarning"><button>Show</button></div>' + photo), '')
+const analysis = '<a aria-label="Views" href="/alice/status/42/analytics"></a>'
+check('exact views permalink on the detail page', post('<time></time>' + analysis + movie), 'video')
+check('other post views permalink', post(analysis.replace('42','55') + movie), 'none')
+check('no media from inline post links', post('<div data-testid="tweetText">' + analysis + '</div>' + movie), 'none')
+check('playable video with a source child', post(stamp + '<video><source src="' + direct + '"></video>'), 'video')
+assert.equal(scan().media[0].url, direct)
+const thumbOnly = '<div data-testid="tweetPhoto"><img src="' + thumb + '"></div>'
+check('poster without a video tag in the media slot', post(stamp + thumbOnly), 'video')
+check('foreign post and nested hidden media', post(stamp + '<div hidden>' + thumbOnly + '</div>'), '')
+check('thumb and video in a single player', post(stamp + '<div data-testid="tweetPhoto"><img src="' +
+    thumb + '"><div data-testid="videoPlayer"><video src="blob:abc"></video></div></div>'), 'video')
+assert.equal(scan().media[0].thumbnail_url, thumb)
+check('two real media, one duplicate prefetch element', post(stamp + photo + photo + movie), 'photo,video')
+const beforeShow = check('warning over self link, unlinked time', post('<time>Today</time>' +
+  '<div data-testid="sensitiveMediaWarning"><button>Show</button></div>' +
+  '<div role="link" style="filter:blur(10px)">' + photo + '</div>'), '')
+assert.equal(beforeShow?.state, 'warning')
+check('confirmation over self link, unlinked time', post('<time>Today</time>' +
+  '<div role="link" style="filter:blur(0px)">' + photo + '</div>'), 'photo')
 const broken = cases.filter(([,actual,expected]) => actual !== expected)
 assert.deepEqual(broken, [])
 assert.equal(warnings.state, 'warning')
